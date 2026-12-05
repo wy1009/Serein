@@ -26,6 +26,7 @@ from .person_references import resolve_person_references
 from .reranker_input import memory_document
 from .legacy_indexes import lexical_index, cue_index
 from .germany.memory_recall.fact_event_lexical_shadow import _source_hash as lexical_hash
+from ..core.store import excluded_memory_documents
 from ..deployment import read_from_store
 
 
@@ -88,8 +89,12 @@ class Snapshot:
             "SELECT d.*,r.number AS body_revision,r.title,r.body_md,r.body_sha256,r.metadata_json "
             "FROM documents d JOIN revisions r ON r.document_id=d.id AND r.number=d.revision "
             "WHERE d.kind IN ('scene','event')").fetchall()
+        excluded = excluded_memory_documents(canonical)
         documents = {}
         for row in current_rows:
+            if row['id'] in excluded:
+                self.suppressed['conversation_excluded_from_memory'] += 1
+                continue
             doc = dict(row)
             doc['metadata'] = json.loads(doc.pop('metadata_json'))
             documents[doc['id']] = doc

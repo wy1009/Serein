@@ -459,3 +459,24 @@ def test_missing_opening_reaches_the_existing_single_reranker_call(legacy, kind)
     assert calls[0][1][0]['rerank_text'] == f'title: 手机维修 opening\nbody: {body}'
     assert result['selected_refs'] == [f'{kind}:opening']
     assert result['cards'][0]['score'] == .92
+
+
+def test_room_exclusion_hides_bound_events_until_reenabled(legacy):
+    settings, build = legacy
+    engine, candidates = build([('held', 'event', .99, '2026-09-01'),
+                                ('allowed', 'event', .95, '2026-09-01')])
+    with Store(settings.database) as store, store.transaction():
+        key = '["aru","old-room","original"]'
+        store.bind('held', store.add_source(key, 'original'))
+        store.conn.execute('CREATE TABLE memory_source_exclusions(room TEXT,source_key TEXT)')
+        store.conn.execute('INSERT INTO memory_source_exclusions VALUES (?,?)', ('polaris-room', key))
+        assert not store.surface_state('held')['can_surface']
+        assert store.read('held')['manual_surface'] == 1
+    engine.run('手机维修', method='semantic', min_cosine=.5)
+    assert [d['ref'] for d in candidates] == ['event:allowed']
+    candidates.clear()
+    with Store(settings.database) as store, store.transaction():
+        store.conn.execute('DELETE FROM memory_source_exclusions')
+        assert store.surface_state('held')['can_surface']
+    engine.run('手机维修', method='semantic', min_cosine=.5)
+    assert [d['ref'] for d in candidates] == ['event:held', 'event:allowed']

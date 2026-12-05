@@ -29,6 +29,18 @@ class Conflict(ValueError):
     pass
 
 
+def excluded_memory_documents(conn, document_id=None):
+    """The chat source owner can suspend evidence without changing editorial decisions."""
+    if not conn.execute("SELECT 1 FROM sqlite_schema WHERE name='memory_source_exclusions'").fetchone():
+        return set()
+    sql = """SELECT DISTINCT b.document_id FROM memory_source_exclusions h
+             JOIN sources s ON s.source_key=h.source_key
+             JOIN evidence_bindings b ON b.source_id=s.id AND b.active=1"""
+    if document_id is not None:
+        sql += ' WHERE b.document_id=?'
+    return {r[0] for r in conn.execute(sql, () if document_id is None else (document_id,))}
+
+
 class Store:
     def __init__(self, path, *, read_only=False):
         self.path = Path(path)
@@ -233,6 +245,8 @@ class Store:
         if not document:
             raise KeyError(document_id)
         reasons = []
+        if excluded_memory_documents(self.conn, document_id):
+            reasons.append("conversation_excluded_from_memory")
         if document["lifecycle"] != "active":
             reasons.append(document["lifecycle"])
         if document["manual_surface"] != 1:
