@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { MarkdownProjection } from "../components/MarkdownProjection.jsx";
 import "./library.css";
 
-const categories = ["条目记忆", "信息卡", "长期资料"];
+const entryKind = "条目记忆";
+const categories = [entryKind, "信息卡", "长期资料"];
 const endpoint = "/__serein/library-api/";
 
 async function request(path, method = "GET", payload) {
@@ -139,7 +140,8 @@ export function LibraryPage() {
   }
   async function restore() {
     const target = history.selected_revision;
-    if (!window.confirm(`将「${history.current_title}」回退到版本 ${target}？当前版本会保留在历史中。`)) return;
+    const subject = doc.kind === entryKind ? "这条记忆" : `「${history.current_title}」`;
+    if (!window.confirm(`将${subject}回退到版本 ${target}？当前版本会保留在历史中。`)) return;
     setBusy(true); setNotice("");
     try {
       const saved = await request(`materials/${doc.id}/history/${target}`, "POST",
@@ -152,16 +154,19 @@ export function LibraryPage() {
     e.preventDefault();
     setBusy(true); setNotice("");
     try {
+      const fields = { content: draft.content };
+      if (draft.kind !== entryKind) fields.title = draft.title;
       const saved = doc ? await request("materials/" + doc.id, "PATCH",
-        { expected_revision:doc.revision, title:draft.title, content:draft.content })
-        : await request("materials", "POST", draft);
+        { expected_revision:doc.revision, ...fields })
+        : await request("materials", "POST", { kind:draft.kind, request_id:draft.request_id, ...fields });
       await showSaved(saved.id, "已保存");
     } catch (err) { setNotice(err.message); }
     finally { setBusy(false); }
   }
   async function remove() {
-    const effect = doc.kind === "条目记忆" ? "下一次对话将不再带上这条记忆。" : "删除后，资料目录、搜索和自动召回都会移除这份资料。";
-    if (!window.confirm(`删除${doc.kind}「${doc.title}」？${effect}`)) return;
+    const subject = doc.kind === entryKind ? "这条记忆" : `${doc.kind}「${doc.title}」`;
+    const effect = doc.kind === entryKind ? "下一次对话将不再带上这条记忆。" : "删除后，资料目录、搜索和自动召回都会移除这份资料。";
+    if (!window.confirm(`删除${subject}？${effect}`)) return;
     setBusy(true); setNotice("");
     try {
       const result = await request("materials/" + doc.id, "DELETE", { expected_revision: doc.revision });
@@ -169,7 +174,7 @@ export function LibraryPage() {
       setCatalog(remaining);
       setResults(items => items === null ? null : remaining(items));
       setDoc(null);
-      setNotice(result.deleted ? `已删除${doc.kind}「${doc.title}」` : "这份资料已被删除。");
+      setNotice(result.deleted ? `已删除${subject}` : "这份资料已被删除。");
       searchInput.current?.focus();
     } catch (err) { setNotice(err.message); }
     finally { setBusy(false); }
@@ -195,18 +200,19 @@ export function LibraryPage() {
       {shown.length === 0 && <p>{results ? "没有找到匹配的内容。" : "暂无资料。"}</p>}
       {shown.map(row => <button key={row.id} disabled={busy} onClick={() => open(row)}
         aria-pressed={doc?.id === row.id}>{results && <small>{row.kind}</small>}
-        <strong>{row.title}</strong>{results && <span>{row.passage.slice(0,140)}</span>}</button>)}
+        {row.kind === entryKind ? <span>{(row.preview ?? row.passage ?? row.title).slice(0,140)}</span>
+          : <><strong>{row.title}</strong>{results && <span>{row.passage.slice(0,140)}</span>}</>}</button>)}
     </div>
     <article className="library-detail">
       {draft ? <form onSubmit={save}>
-        <label>标题<input aria-label="标题" required maxLength={240} value={draft.title}
-          onChange={e => setDraft({...draft,title:e.target.value})}/></label>
+        {draft.kind !== entryKind && <label>标题<input aria-label="标题" required maxLength={240} value={draft.title}
+          onChange={e => setDraft({...draft,title:e.target.value})}/></label>}
         <label>正文<textarea aria-label="正文" required rows={16} value={draft.content}
           onChange={e => setDraft({...draft,content:e.target.value})}/></label>
         <button disabled={busy}>保存</button> <button type="button" disabled={busy} onClick={leaveEditor}>取消</button>
       </form> : doc && <><header className="library-reader-header">
-        <div><small>{doc.kind}{doc.revision && ' · 版本 '+(history?.current_revision ?? doc.revision)}</small>
-          <h2 ref={heading} tabIndex={-1}>{history?.current_title ?? doc.title}</h2></div>
+        <div ref={heading} tabIndex={-1}><small>{doc.kind}{doc.revision && ' · 版本 '+(history?.current_revision ?? doc.revision)}</small>
+          {doc.kind !== entryKind && <h2>{history?.current_title ?? doc.title}</h2>}</div>
         {categories.includes(doc.kind) && <div className="library-actions">
           {history ? <button disabled={busy} onClick={() => open(doc)}>返回正文</button> : <>
             <button disabled={busy} onClick={() => setDraft({...doc})}>编辑</button>
