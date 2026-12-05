@@ -1,3 +1,4 @@
+import { LibraryPage } from "./pages/LibraryPage.jsx";
 import { EventMailboxPage } from "./pages/EventMailboxPage.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UsageGuide } from "./components/UsageGuide.jsx";
@@ -12,8 +13,9 @@ import "./garden-page.css";
 import { PersonaPage, MemosPage } from "./pages/CompanionPages.jsx";
 import { ResumePage } from "./pages/ResumePage.jsx";
 
-const availableAreas = new Set(["沉淀", "醒来", "记忆", "叙事卷", "日记", "地下室", "花园", "设置", "心绪", "备忘", "使用说明", "换窗"]);
+const availableAreas = new Set(["资料", "沉淀", "醒来", "记忆", "叙事卷", "日记", "地下室", "花园", "设置", "心绪", "备忘", "使用说明", "换窗"]);
 const areaHashes = {
+  资料: "#materials",
   沉淀: "#mailbox",
   心绪: "#persona",
   备忘: "#memos",
@@ -29,6 +31,7 @@ const areaHashes = {
 };
 
 const readAreaFromHash = () => {
+  if (window.location.hash === "#materials") return "资料";
   if (window.location.hash === "#mailbox") return "沉淀";
   if (window.location.hash === "#resume") return "换窗";
   if (window.location.hash === "#persona") return "心绪";
@@ -137,7 +140,7 @@ export function App() {
                 ? "diary"
                 : activeArea === "地下室"
                   ? "basement"
-                  : activeArea === "沉淀" ? "mailbox" : activeArea === "换窗" ? "resume" : ["设置", "使用说明"].includes(activeArea) ? "settings" : ["心绪", "备忘"].includes(activeArea) ? "companion" : "garden"
+                  : activeArea === "沉淀" ? "mailbox" : activeArea === "换窗" ? "resume" : ["设置", "使用说明"].includes(activeArea) ? "settings" : ["心绪", "备忘", "资料"].includes(activeArea) ? "companion" : "garden"
       }`}
     >
       <AwakePage
@@ -213,6 +216,10 @@ export function App() {
         />
       </section>
 
+      {activeArea === "资料" && <section className="companion-page" aria-label="资料">
+        <LibraryPage />
+        <Sidebar activeArea={activeArea} onNavigate={navigateTo} onOpenSettings={() => setSettingsOpen(true)} />
+      </section>}
       {["心绪", "备忘"].includes(activeArea) && <section className="companion-page" aria-label={activeArea}>
         {activeArea === "心绪" ? <PersonaPage /> : <MemosPage />}
         <Sidebar activeArea={activeArea} onNavigate={navigateTo} onOpenSettings={() => setSettingsOpen(true)} />

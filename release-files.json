@@ -624,5 +624,17 @@
   "tests/test_narrative_delete.py",
   "tests/test_narrative_rename.py",
   "web/tests/narrative-errors.test.mjs",
-  "web/tests/narrative-flow.test.mjs"
+  "web/tests/narrative-flow.test.mjs",
+  "LICENSE-companion",
+  "NOTICE-companion",
+  "src/serein_library/__init__.py",
+  "src/serein_library/api.py",
+  "src/serein_library/aru_tools.py",
+  "src/serein_library/prepare.py",
+  "src/serein_library/search.py",
+  "src/serein_library/store.py",
+  "web/src/pages/LibraryPage.jsx",
+  "web/src/pages/library.css",
+  "web/server/aru_serein_web_auth.mjs",
+  "tests/test_companion_library.py"
 ]

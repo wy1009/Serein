@@ -88,7 +88,7 @@ def test_stdio_mcp_write_read_recall_and_retry(tmp_path):
                 assert 'body:\n雨天归航' in readback.content[0].text
                 recalled = await session.call_tool("recall_memory", {"query": "归航"})
                 assert recalled.structuredContent is None
-                assert f'[typed_memory ref=scene:{document_id}]' in recalled.content[0].text
+                assert f'[memory_event id="scene:{document_id}"]' in recalled.content[0].text
                 assert 'promote_event_to_scene' not in names
                 save_settings(database, {'features': {'event_to_scene': True}})
                 assert 'promote_event_to_scene' in {t.name for t in (await session.list_tools()).tools}

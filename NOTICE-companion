@@ -1,0 +1,10 @@
+Serein's upstream code is distributed under the MIT license in LICENSE.
+
+The companion library (src/serein_library), its page and stylesheet
+(web/src/pages/LibraryPage.jsx and library.css), the Aru web authentication
+adapter (web/server/aru_serein_web_auth.mjs), and tests/test_companion_library.py
+are imported from wy1009/aru-xinchao-gateway under AGPL-3.0-only.
+Integration changes from that project are included on this branch.
+The full AGPL text is in LICENSE-companion.
+Source: https://github.com/wy1009/aru-xinchao-gateway/tree/260d48752aba56a7142a760edf414a231c59d620
+Upstream Serein baseline: fdab5a8af8c966572c47faabed18223079bc91c4

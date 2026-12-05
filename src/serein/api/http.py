@@ -178,6 +178,9 @@ def create_app(settings, *, token: str, live: bool=False, token_file: Path | Non
         return {'status':'ok'}
 
     auth = [Depends(authorize)]
+    if live and os.environ.get("SEREIN_COMPANION_LIBRARY") == "1":
+        from serein_library.api import routes as library_routes
+        app.include_router(library_routes(settings, auth))
     from .appearance import routes as appearance_routes
     app.include_router(appearance_routes(settings, auth))
     from .export import routes as export_routes

@@ -4,7 +4,45 @@ import time
 import math
 from fastapi import APIRouter, HTTPException
 
-from ..recall.germany.gateway import GatewayService
+from ..recall.germany.gateway import GatewayService, MEMORY_EVENT_END
+
+
+def _hook_context(result, limit):
+    """Budget the renderer's blocks without cutting generated labels in half."""
+    source = result['context']
+    cursor = len(source)
+    spans = []
+    for size in reversed(result.get('context_block_sizes', [])):
+        spans.append((cursor - size, cursor))
+        cursor -= size + 2  # blocks are joined with two newlines
+    spans.reverse()
+    card_spans = spans[:len(result['cards'])]
+    if len(source) <= limit:
+        return source, len(source), card_spans
+    if cursor > 0:
+        spans.insert(0, (0, cursor))  # preferences prepended after rendering
+
+    for begin, end in spans:
+        if end <= limit:
+            continue
+        previous = source[:begin].rstrip()
+        block = source[begin:end]
+        lines = block.split('\n')
+        closing = lines[-1]
+        if closing in ('[/preferences]', '[/arc_materials]', '[/typed_memory]', MEMORY_EVENT_END):
+            # Keep complete lines and reserve room for the matching closing tag.
+            budget = limit - begin - len('\n…\n' + closing)
+            kept = []
+            for line in lines[:-1]:
+                if len(line) > budget:
+                    break
+                kept.append(line)
+                budget -= len(line) + 1
+            if any(line.startswith('[') for line in kept[:2]):
+                clipped = '\n'.join([*kept, '…', closing])
+                return source[:begin] + clipped, begin, card_spans
+        return previous or '…', len(previous), card_spans
+    return source, len(source), card_spans
 
 
 def routes(services,auth):
@@ -58,7 +96,16 @@ def routes(services,auth):
             from ..core.preferences import Preferences, surface
             result = surface(result, Preferences(services._settings.database).match(query))
         cards=result['cards']
-        context=GatewayService._clip_text(result['context'],max(160,min(12000,int(body.get('max_context_chars',4200)))))
+        context, complete_end, spans = _hook_context(result, max(160,min(12000,int(body.get('max_context_chars',4200)))))
+        full_context = GatewayService._render_hook_recall_full_additional_context(context)
+        if body.get('with_evidence_positions') is True and context:
+            start = full_context.index('\n' + context + '\n') + 1
+            cards = [dict(card) for card in cards]
+            for card, (begin, end) in zip(cards, spans):
+                if end <= complete_end:
+                    card['evidence_after'] = start + end
+                else:
+                    card['evidence_clip'] = [start + min(begin, len(context)), start + len(context)]
         route=result.get('routing',{})
         semantic={'called':True,'route':route.get('route',''),'route_action':route.get('action','recall'),
             'recall_ablation':{'mode':ablation,'authored_cues_enabled':ablation!='without_cues',
@@ -68,11 +115,11 @@ def routes(services,auth):
             'score':route.get('score'),'margin':route.get('margin'),'reason':route.get('reason',''),
             'routes':route.get('scores',[])},'pre_candidate_gate':result.get('pre_candidate_gate'),
             'surface_reranker_gate':result.get('surface_reranker_gate')}
-        typed={key:value for key,value in result.items() if key not in ('context','full_additional_context','additional_context','pools','cards')}
+        typed={key:value for key,value in result.items() if key not in ('context','full_additional_context','additional_context','pools','cards','context_block_sizes')}
         return {'ok':True,'query':query,'session_id':str(body.get('session_id') or 'hook'),
             'cards':cards,'notes':cards,'recalled_ids':result['selected_refs'],
             'preferences':result.get('preferences',[]),
-            'additional_context':GatewayService._render_hook_recall_full_additional_context(context),
+            'additional_context':full_context,
             'debug':{'mode':'full_gateway','semantic_recall_debug':semantic,'typed_event_scene_live':typed,
                      'recalled_bucket_ids':result['selected_refs'],'records_injections':False},'injected':False}
 

@@ -1,9 +1,9 @@
 """Germany-compatible cards and context. Rendering never records delivery."""
 
-from .germany.gateway import GatewayService
+from .germany.gateway import GatewayService, render_memory_event
 from .germany.utils import bucket_text_for_embedding
 from .germany.arc_materials import build_arc_materials, displayed_arc_materials, arc_materials_fingerprint
-from .dates import memory_dates, date_lines
+from .dates import memory_dates, recall_date_lines
 
 
 def _arcs(reader, hits, arc_key=None):
@@ -113,16 +113,19 @@ def render(hits, *, reader=None, body_char_limit=1200, scope_arc_key='', deliver
             card['source_spans'] = spans
             card['reranker_input_tokens'] = excerpt.get('input_tokens')
         cards.append(card)
-        lines = [f'[typed_memory ref={ref}]', f'title: {title}']
-        lines.extend(date_lines(card))
+        arc_line = ''
         arcs = by_owner.get(hit['id'], [])
         arc = next((c for c in arcs if c['arc_key'] == scope_arc_key), None) if scope_arc_key else (arcs[0] if len(arcs) == 1 else None)
         if arc:
             key = arc['arc_key']
             used[key] = menus[key]
-            lines.append(f"Arc: {arc['title'] or key} (key={key}) [可按需读取]")
-        else:
-            lines.append('可能是你的相关记忆，若无关可忽略')
+            arc_line = f"Arc: {arc['title'] or key} (key={key}) [可按需读取]"
+        if hit['kind'] in ('event', 'scene'):
+            parts.append(render_memory_event(card, arc_line))
+            continue
+        lines = [f'[typed_memory ref={ref}]', f'title: {title}', *recall_date_lines(card)]
+        if arc_line:
+            lines.append(arc_line)
         lines.extend(['text: |', *(f'  {line}' for line in body.splitlines()), '[/typed_memory]'])
         parts.append('\n'.join(lines))
     included, suppressed, fingerprints = [], [], {}
@@ -132,8 +135,7 @@ def render(hits, *, reader=None, body_char_limit=1200, scope_arc_key='', deliver
             continue
         lines = [f'[arc_materials key={key}]', f"Arc: {menu['title'] or key} [可按需读取]", f"material_count: {menu['material_count']}"]
         for item in menu['materials']:
-            day = f" {item['date']}" if item['date'] else ''
-            lines.append(f"[{item['index']}] {item['kind']}: {item['title']}{day} (id={item['id']})")
+            lines.append(f"[{item['index']}] {item['kind']}: {item['title']} (id={item['id']})")
         if menu['menu_truncated']:
             lines.append('menu_truncated: true')
         lines.extend([f'使用 read_arc_materials(arc_key="{key}", picks=[编号]) 一次读取最多5项。', '[/arc_materials]'])
@@ -143,7 +145,7 @@ def render(hits, *, reader=None, body_char_limit=1200, scope_arc_key='', deliver
     if cards:
         parts.append('需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。')
     context = '\n\n'.join(parts)
-    return {'cards': cards, 'context': context,
+    return {'cards': cards, 'context': context, 'context_block_sizes': [len(part) for part in parts],
             'additional_context': GatewayService._render_hook_recall_additional_context(cards),
             'full_additional_context': GatewayService._render_hook_recall_full_additional_context(context),
             'menus_included': included, 'menus_suppressed': suppressed, 'menu_fingerprints': fingerprints,

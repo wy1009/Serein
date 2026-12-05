@@ -286,6 +286,9 @@ def create_server(app: Application, *, private=False, http=False):
         if not app.settings.writable:raise ValueError('Private live MCP requires writable storage')
         from .private_mcp import add_tools
         add_tools(server,app.settings)
+    if not private and app.settings.writable and os.environ.get("SEREIN_COMPANION_LIBRARY") == "1":
+        from serein_library.api import register
+        register(server, app.settings)
     if app.settings.mcp_tools is not None:
         available = {tool.name for tool in server._tool_manager.list_tools()}
         selected = set(app.settings.mcp_tools)

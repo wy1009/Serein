@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { memoryToken } from './sereinBackend.mjs';
 import { preview } from 'vite';
-import { requireWebAuth } from './webAuth.mjs';
+import { requireBrowserAuth, requireWebAuth } from './aru_serein_web_auth.mjs';
 
 const filename = process.env.SEREIN_WEB_AUTH_FILE;
 if (!filename) throw new Error('SEREIN_WEB_AUTH_FILE is required');
@@ -26,7 +26,7 @@ const bearerPaths = new Set(['/v1/models', '/v1/chat/completions',
   '/api/hook/recall', '/v1/host/deliveries']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   let path;
   try { path = new URL(req.url, 'http://localhost').pathname; }
   catch {
@@ -51,12 +51,14 @@ const server = http.createServer((req, res) => {
     res.end('{"detail":"OAuth requires a configured HTTPS public origin"}');return;
   }
   const chat = bearerPaths.has(path) || mcp;
+  const mcpBasic = mcp && /^Basic /i.test(req.headers.authorization || '');
+  if (mcpBasic && !requireWebAuth(req, res, filename)) return;
   if (mcp && req.headers.origin) {
     let originOK = false;
     try { originOK = new URL(req.headers.origin).host === req.headers.host; } catch {}
     if (!originOK) { res.writeHead(403); res.end('Invalid origin'); return; }
   }
-  if (!chat && !oauth && !requireWebAuth(req, res, filename)) return;
+  if (!chat && !oauth && !(await requireBrowserAuth(req, res, filename))) return;
   if (path === '/__serein/gateway-key/copy' || path === '/__serein/gateway-key/rotate') {
     const respond = (status, data) => {
       res.writeHead(status, {'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store',
@@ -96,9 +98,16 @@ const server = http.createServer((req, res) => {
   if (chat && !mcp && !req.headers.authorization?.startsWith('Bearer ')) {
     res.writeHead(401); res.end('Bearer token required'); return;
   }
-  const backend = chat || oauth;
+  // The browser uses the existing Aru login. Only these library routes receive the private core credential.
+  const libraryPrefix = '/__serein/library-api/';
+  const library = path.startsWith(libraryPrefix) && /^(materials(\/(card|ref)-[0-9a-f]{16}(\/history(\/[1-9][0-9]*)?)?)?|search|source)$/.test(path.slice(libraryPrefix.length));
+  const backend = chat || oauth || library;
   const target = backend ? core : new URL(`http://127.0.0.1:${process.env.SEREIN_PREVIEW_PORT || 4173}`);
   const headers = { ...req.headers, host: backend ? target.host : req.headers.host };
+  if (library || mcpBasic) {
+    headers.authorization = 'Bearer ' + memoryToken();
+    delete headers.cookie;
+  }
   if (mcp || oauth) {
     headers['x-forwarded-host'] = publicOrigin?.host || req.headers.host;
     headers['x-forwarded-proto'] = publicOrigin?.protocol.slice(0,-1) || 'http';
@@ -106,9 +115,12 @@ const server = http.createServer((req, res) => {
   for (const key of hopHeaders) delete headers[key];
   if (!backend) delete headers.authorization;
   const proxy = (target.protocol === 'https:' ? https : http).request(target, {
-    method: req.method, path: req.url, headers,
+    method: req.method, path: library ? "/v1/library/" + path.slice(libraryPrefix.length) : req.url, headers,
   }, upstream => {
     const responseHeaders = { ...upstream.headers };
+    if (res.hasHeader('Set-Cookie') && responseHeaders['set-cookie']) {
+      responseHeaders['set-cookie'] = [...responseHeaders['set-cookie'], ...res.getHeader('Set-Cookie')];
+    }
     for (const key of hopHeaders) delete responseHeaders[key];
     res.writeHead(upstream.statusCode, responseHeaders);
     upstream.pipe(res);

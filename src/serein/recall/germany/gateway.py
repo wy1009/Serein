@@ -1,6 +1,7 @@
 """Read-only Germany policy slice; provenance: PROVENANCE.md."""
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from typing import Any
@@ -16,6 +17,42 @@ GENERIC_KEYWORD_MATCH_TERMS = frozenset({'game', 'games', '玩法', '游戏', '�
 IDENTITY_NAME_INTENT_MARKERS = query_intent_terms('identity_name.intent_markers')
 IDENTITY_NAME_EVENT_MARKERS = query_intent_terms('identity_name.event_markers')
 DATE_RECALL_CHAT_MARKERS = query_intent_terms('date_recall.chat_markers')
+
+RECALL_REMINDER = '这是此时，你脑中浮现起的记忆。想起的事不必都说出口，合适的会自然融进回应，不合时宜的就只是你心里知道的事。'
+
+MEMORY_EVENT_END = '[/memory_event]'
+
+
+def render_original_message(card):
+    speaker = json.dumps(card.get('title') or '', ensure_ascii=False)
+    ref = json.dumps(card.get('id') or '', ensure_ascii=False)
+    # Indent quoted lines so a literal tag in the conversation remains quoted.
+    text = '  ' + (card.get('text') or '').replace('\n', '\n  ')
+    return f'[original_message speaker={speaker} id={ref}]\n{text}\n[/original_message]'
+
+
+def event_evidence(originals, shared_with):
+    blocks = [render_original_message(card) for card in originals]
+    if shared_with:
+        title = shared_with.replace('\n', '\n  ')
+        blocks.append(f'本事件与《{title}》共用同一轮原话，见该事件下方。')
+    return blocks
+
+
+def render_memory_event(card, arc_line=''):
+    from ..dates import recall_date_lines
+
+    ref = json.dumps(card.get('id') or '', ensure_ascii=False)
+    title = (card.get('title') or '').replace('\n', '\n  ')
+    summary = (card.get('text') or '').replace('\n', '\n  ')
+    lines = [RECALL_REMINDER, f'[memory_event id={ref}]', f'标题：{title}', *recall_date_lines(card)]
+    if arc_line:
+        lines.append(arc_line.replace('\n', '\n  '))
+    lines.append(f'摘要：{summary}')
+    lines.extend(event_evidence(card.get('original_messages', ()), card.get('shared_with', '')))
+    lines.append(MEMORY_EVENT_END)
+    return '\n'.join(lines)
+
 
 class GatewayService:
 
@@ -177,28 +214,36 @@ class GatewayService:
 
     @staticmethod
     def _hook_recall_how_to_apply() -> str:
-        return '[仅你可见]这是过去的你写下的经历，相关才提及，不要复述。 Use only if directly helpful; ignore if irrelevant or conflicting. Do not mechanically repeat or mention retrieval. 需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。'
+        return '仅你可见。 Use only if directly helpful; ignore if irrelevant or conflicting. Do not mechanically repeat or mention retrieval. 需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。'
 
     @staticmethod
-    def _render_hook_recall_additional_context(cards: list[dict[str, Any]]) -> str:
-        from ..dates import date_lines
+    def _render_hook_recall_additional_context(cards: list[dict[str, Any]], *, include_intro: bool = True) -> str:
+        from ..dates import recall_date_lines
         if not cards:
             return ''
         how_to_apply = GatewayService._hook_recall_how_to_apply()
-        parts = ['[Serein Gateway Hook Recall]', 'Retrieved memory notes. Treat them as private context.', f'how_to_apply: {how_to_apply}']
+        parts = ['[Serein Gateway Hook Recall]', 'Memories come to mind. Treat them as private context.', f'how_to_apply: {how_to_apply}'] if include_intro else []
         for card in cards:
+            if card.get('source_kind') in ('event', 'scene'):
+                parts.append(render_memory_event(card))
+                continue
+            if card.get('source_kind') == 'raw':
+                parts.append(render_original_message(card))
+                continue
             text = str(card.get('text') or '').strip()
             parts.extend([f"[memory_card id={card.get('id') or ''} source={card.get('source_kind') or 'unknown'}]"])
             title = str(card.get('title') or '').strip()
             if title:
                 parts.append(f'title: {title}')
-            parts.extend(date_lines(card))
+            parts.extend(recall_date_lines(card))
             if str(card.get('source_kind') or '') == 'diffused':
                 parts.append('association_not_current_fact: true')
             if text:
                 parts.append('text: |')
                 parts.extend((f'  {line}' for line in text.splitlines()))
             parts.append('[/memory_card]')
+        if include_intro:
+            parts.append('[/Serein Gateway Hook Recall]')
         return '\n'.join(parts).strip()
 
     @staticmethod
@@ -206,4 +251,4 @@ class GatewayService:
         text = str(dynamic_context or '').strip()
         if not text:
             return ''
-        return '\n'.join(['[Serein Gateway Full Recall]', 'Full Gateway recall context for this turn; no response-generation request was forwarded.', text, '[/Serein Gateway Full Recall]'])
+        return '\n'.join(['[Serein Gateway Full Recall]', text, '[/Serein Gateway Full Recall]'])

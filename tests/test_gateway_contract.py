@@ -52,7 +52,8 @@ def test_cards_and_arc_menu_are_readable_without_implicitly_reading_story(tmp_pa
         card = result['cards'][0]
         assert set(card) == {'id', 'source', 'source_kind', 'title', 'text', 'score', 'render_shape', 'date', 'date_basis'}
         assert card['date'] == '2026-09-07'
-        assert 'date: 2026-09-07' in result['additional_context']
+        assert '记忆日期：2026-09-07' in result['additional_context']
+        assert result['context'].count('2026-09-07') == 1
         assert card['score'] == .5279 and card['text'] == '窗边的雨 第二行'
         assert 'Arc: 雨的故事 (key=rain)' in result['context']
         assert '[0] narrative: 雨的故事' in result['context']

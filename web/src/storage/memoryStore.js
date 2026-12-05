@@ -1,9 +1,7 @@
 import { initializePersonal } from "./personalStore.js";
 const memoryScenesStorageKey = "serein.memory.scene-records.v1";
 const retiredMemorySnapshotStorageKey = "serein.memory.snapshot.v1";
-const memoryLiveCacheAtStorageKey = "serein.memory.live-cache-at.v1";
 const memorySceneTombstonesStorageKey = "serein.memory.scene-tombstones.v1";
-const memoryLiveCacheMaxAgeMs = 5 * 60 * 1000;
 let memorySnapshotLoadInFlight = null;
 
 function splitParagraphs(content) {
@@ -217,13 +215,10 @@ export function readMemoryScenes() {
 async function loadMemorySnapshotOnce() {
   try { await initializePersonal(); } catch { return null; } // Leave the old browser records intact until import succeeds.
   try {
-    const cachedAt = Number(window.localStorage.getItem(memoryLiveCacheAtStorageKey) || 0);
-    const cachedScenes = readMemoryScenes();
-    if (cachedScenes.length && Date.now() - cachedAt < memoryLiveCacheMaxAgeMs) return cachedScenes;
-  } catch {
-    // Continue to the live projection when cache metadata is unavailable.
-  }
-
+    window.localStorage.removeItem("serein.memory.fact-events.v2");
+    window.localStorage.removeItem("serein.memory.live-cache-at.v1");
+    window.localStorage.removeItem(retiredMemorySnapshotStorageKey);
+  } catch { /* Live reads also work when storage is disabled. */ }
   let liveProjection = null;
   try {
     const liveResponse = await fetch("/__serein/live/memory-scenes", {
@@ -291,7 +286,6 @@ async function loadMemorySnapshotOnce() {
     if (!scenes.length && liveProjection.scenes.length) return null;
 
     storeMemoryScenes(scenes);
-    window.localStorage.setItem(memoryLiveCacheAtStorageKey, String(Date.now()));
     return scenes;
   } catch {
     return null;
