@@ -631,6 +631,7 @@
   "src/serein_library/__init__.py",
   "src/serein_library/api.py",
   "src/serein_library/aru_tools.py",
+  "src/serein_library/event_recollections.py",
   "src/serein_library/prepare.py",
   "src/serein_library/privacy.py",
   "src/serein_library/search.py",

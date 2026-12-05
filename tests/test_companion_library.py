@@ -583,3 +583,86 @@ def test_private_records_and_their_evidence_are_scoped_before_search_and_on_dire
     assert client.post('shared/open', json={'id':'event:public-event'}).is_success
     set_flag(card, False)
     assert client.post('shared/open', json={'id':'event:owner-event'}).is_success
+
+
+def test_aru_event_recollection_inserts_full_verified_replies(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from serein.api.gateway import routes as hook_routes
+    from serein.config import Settings
+    from serein.core.store import Store, encode
+    from serein.recall.rendering import render
+    from serein_library.api import routes
+    from serein_library.event_recollections import event_recollections
+    from serein_library.privacy import flag
+
+    settings = Settings(database=tmp_path/'recall.db', index=tmp_path/'index.db')
+    question = '你还记得那时候的花园吗？'
+    answer = '那天的花园很特别。' * 150 + '最后一句也要保留。'
+    with Store(settings.database) as native:
+        db = native.conn
+        db.executescript("""
+            CREATE TABLE raw_events(id INTEGER PRIMARY KEY,source,session_id,source_event_id,role,
+                                    text,event_hash,created_at,metadata_json);
+            CREATE TABLE aru_scope(session PRIMARY KEY, allowed);
+            CREATE TABLE aru_original(source,session,mid,role,text,stamp,seq);
+            CREATE TABLE aru_reply_link(session,answer_mid,question_mid);
+            INSERT INTO aru_scope VALUES('s',1);
+            INSERT INTO aru_reply_link VALUES('s','a','q');
+        """)
+        for mid, role, text in [('q', 'user', question), ('a', 'assistant', answer)]:
+            seq = 1 if role == 'user' else 2
+            db.execute("INSERT INTO aru_original VALUES('aru','s',?,?,?,?,?)", (mid,role,text,seq,seq))
+            db.execute("INSERT INTO raw_events VALUES(?,'aru','s',?,?,?,?,?,?)",
+                       (seq,mid,role,text,mid,'2026-01-01','{}'))
+        hits = []
+        for key in ('garden', 'spring'):
+            kind = 'event'
+            native.create(key, kind, key, '花园的回忆。')
+            native.bind(key, native.add_source(encode(['aru','s','q']), question))
+            hits.append({'id':key, 'kind':kind, 'object':{'document':native.read(key)}})
+        # A private event can own the answer even when the recalled event only binds the question.
+        native.create('secret', 'event', '私密事件', '私密内容')
+        native.bind('secret', native.add_source(encode(['aru','s','a']), answer))
+
+    result = render(hits, body_char_limit=460)
+    result['selected_refs'] = [card['id'] for card in result['cards']]
+    app = FastAPI()
+    app.include_router(hook_routes(SimpleNamespace(recall=lambda *args, **kwargs: result), []))
+    app.include_router(routes(settings, []))
+    client = TestClient(app)
+    hook = client.post('/api/hook/recall', json={'query':'花园', 'with_evidence_positions':True}).json()
+    def owner(visible):
+        return event_recollections(settings, hook['cards'], '花园', visible, hook_context=hook['additional_context'])
+
+    block = owner([])
+    assert block.startswith('[Serein Gateway Full Recall]')
+    assert block.count(answer) == block.count(question) == 1
+    assert '与《garden》共用同一轮原话' in block
+    assert block.index(question) < block.index(answer) < block.index('[/memory_event]')
+    assert 'original_message' not in owner([question+'\n\n<sent_at 2026-01-01 10:00>', answer])
+    with patch('serein.application.Services.recall', return_value=result):
+        def shared():
+            return client.post('/v1/library/shared/events', json={'query':'花园','visible':[]}).json()['context']
+        assert answer in shared()
+        flag(settings.database, 'event:secret', True)
+        assert answer not in shared()
+        assert answer in owner([])
+    with Store(settings.database) as native:
+        native.conn.execute('UPDATE aru_scope SET allowed=0')
+    assert owner([]) == ''
+
+    with Store(settings.database) as native:
+        db = native.conn
+        db.execute('UPDATE aru_scope SET allowed=1')
+        db.execute("UPDATE raw_events SET source='polaris'")
+        db.execute("UPDATE aru_original SET source='polaris'")
+        db.execute("UPDATE sources SET source_key=json_set(source_key, '$[0]', 'polaris')")
+        db.executescript("""
+            CREATE TABLE polaris_bindings(room,source,session,mid,version);
+            INSERT INTO polaris_bindings VALUES('s','polaris','s','q','1'),('s','polaris','s','a','2');
+        """)
+    assert 'id="polaris:s:a"' in owner([])
+    with Store(settings.database) as native:
+        native.conn.execute("DELETE FROM polaris_bindings WHERE mid='a'")
+    assert answer not in owner([])

@@ -56,6 +56,10 @@ class Query(Payload):
     limit: int = Field(default=10, ge=1, le=30)
 
 
+class EventQuery(Query):
+    visible: list[str] | None = Field(default=None, max_length=8)
+
+
 def new(settings, data):
     if data.kind != store.ENTRY and not data.title.strip():
         raise HTTPException(status_code=422, detail="请填写资料标题")
@@ -152,10 +156,14 @@ def routes(settings, auth):
         return recall(settings, data.query, shared=True)
 
     @router.post('/shared/events')
-    def shared_event_recall(data: Query):
+    def shared_event_recall(data: EventQuery):
         from serein.application import Services
-        result = Services(settings).recall(data.query, shared_audience=True, method=None, mode='surface',
+        result = Services(settings).recall(data.query, shared_audience=True,
+            method='semantic' if data.visible is not None else None, mode='surface',
             min_cosine=.5, limit=3, user_utterance=True, body_char_limit=460, use_passages=True)
+        if data.visible is not None:
+            from .event_recollections import event_recollections
+            return {'context': event_recollections(settings, result['cards'], data.query, data.visible, shared=True)}
         return visible_events(settings, result['selected_refs'])
 
     @router.post('/shared/search')
