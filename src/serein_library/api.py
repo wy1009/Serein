@@ -20,7 +20,7 @@ class Source(Payload):
 
 
 class New(Payload):
-    kind: Kind
+    kind: Literal['条目记忆','信息卡','长期资料']
     title: str
     content: str
     request_id: str
@@ -37,9 +37,13 @@ class Change(ExpectedRevision):
     new_text: str | None = None
 
 
+class EntryImport(Payload):
+    entries: list[str]
+
+
 class Query(Payload):
     query: str = Field(min_length=1, max_length=16000)
-    kind: SearchKind | None = None
+    kind: Literal['条目记忆','信息卡','长期资料','事件','原文'] | None = None
     limit: int = Field(default=10, ge=1, le=30)
 
 
@@ -52,16 +56,26 @@ def change(settings, i, data):
     return store.update(settings.database,i,data.expected_revision,**data.model_dump(exclude={'expected_revision'}))
 
 
-def find(settings, data):
-    return search(settings,data.query,kinds=[data.kind] if data.kind else KINDS,limit=data.limit)
+def find(settings, data, default_kinds=KINDS):
+    return search(settings,data.query,kinds=[data.kind] if data.kind else default_kinds,limit=data.limit)
 
 
 def routes(settings, auth):
+    store.setup(settings.database)
     router = APIRouter(prefix='/v1/library', dependencies=auth)
 
     @router.get('/materials')
     def listing():
-        return {'items':store.catalog(settings.database)}
+        return {'items':store.catalog(settings.database, include_entries=True)}
+
+    @router.get('/entry-memories')
+    def entries():
+        return {'items': store.entry_memories(settings.database)}
+
+    @router.post('/entry-memories/import')
+    def import_entries(data: EntryImport):
+        store.import_entry_memories(settings.database, data.entries)
+        return {'imported': True}
 
     @router.post('/materials')
     def create(data: New):
@@ -110,7 +124,7 @@ def routes(settings, auth):
 
     @router.post('/search')
     def lookup(data: Query):
-        return find(settings,data)
+        return find(settings,data, (*KINDS, store.ENTRY))
 
     @router.post('/recall')
     def automatic(data: Query):
@@ -132,6 +146,8 @@ def register(server, settings):
     def update_material(id: str, expected_revision: int, title: str | None=None, content: str | None=None,
                         old_text: str | None=None, new_text: str | None=None) -> dict[str,Any]:
         """先 read_material 读原文，然后沿用 id 和 revision 更新同一份资料。局部修改传正文中唯一的原段落 old_text 和替换段落 new_text；整体重写传 content。只改标题可只传 title。发生版本冲突时重新读取。"""
+        if id.startswith('entry-'):
+            raise ValueError('请在 Serein 后台编辑条目记忆')
         return change(settings,id,Change(expected_revision=expected_revision,title=title,content=content,
                                           old_text=old_text,new_text=new_text))
 

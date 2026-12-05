@@ -8,12 +8,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 CATEGORIES = ("信息卡", "长期资料")
+ENTRY = "条目记忆"
+MATERIAL_KINDS = (ENTRY, *CATEGORIES)
 HISTORY_LIMIT = 5
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS companion_material(
- id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('信息卡','长期资料')),
+MATERIAL_TABLE = """CREATE TABLE IF NOT EXISTS companion_material(
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('条目记忆','信息卡','长期资料')),
  title TEXT NOT NULL, content TEXT NOT NULL, revision INTEGER NOT NULL,
- create_key TEXT UNIQUE, initial_hash TEXT, source_id TEXT UNIQUE);
+ create_key TEXT UNIQUE, initial_hash TEXT, source_id TEXT UNIQUE);"""
+SCHEMA = MATERIAL_TABLE + """
 CREATE TABLE IF NOT EXISTS companion_material_summary(
  id TEXT PRIMARY KEY, summary TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS companion_material_origin(
@@ -28,9 +30,10 @@ CREATE TABLE IF NOT EXISTS companion_removed_import(source_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS companion_search_vector(
  id TEXT NOT NULL, stamp TEXT NOT NULL, profile TEXT NOT NULL, part INTEGER NOT NULL,
  embedding BLOB NOT NULL, PRIMARY KEY(id,stamp,profile,part));
-CREATE TRIGGER IF NOT EXISTS companion_vector_requires_current_material
+"""
+VECTOR_TRIGGER = """CREATE TRIGGER IF NOT EXISTS companion_vector_requires_current_material
 BEFORE INSERT ON companion_search_vector
-WHEN (NEW.id GLOB 'card-*' OR NEW.id GLOB 'ref-*')
+WHEN (NEW.id GLOB 'card-*' OR NEW.id GLOB 'ref-*' OR NEW.id GLOB 'entry-*')
  AND NOT EXISTS (SELECT 1 FROM companion_material WHERE id=NEW.id AND revision=NEW.stamp)
 BEGIN SELECT RAISE(IGNORE); END;
 """
@@ -59,20 +62,52 @@ def connect(path, *, write=False):
 
 def setup(path):
     with connect(path, write=True) as db:
-        db.executescript(SCHEMA)
+        db.executescript('BEGIN IMMEDIATE; ' + SCHEMA)
+        definition = db.execute("SELECT sql FROM sqlite_schema WHERE name='companion_material'").fetchone()[0]
+        if ENTRY not in definition:
+            # SQLite cannot extend a CHECK constraint in place. Preserve IDs, insertion order and revisions.
+            db.execute('DROP TRIGGER IF EXISTS companion_vector_requires_current_material')
+            db.execute(MATERIAL_TABLE.replace('companion_material(', 'companion_material_new('))
+            db.execute('INSERT INTO companion_material_new SELECT * FROM companion_material ORDER BY rowid')
+            db.execute('DROP TABLE companion_material')
+            db.execute('ALTER TABLE companion_material_new RENAME TO companion_material')
+        db.execute(VECTOR_TRIGGER)
 
 
 def validate(kind, title, content):
-    if kind not in CATEGORIES or not title.strip() or len(title) > 240 or '\n' in title or '\r' in title:
+    if kind not in MATERIAL_KINDS or not title.strip() or len(title) > 240 or '\n' in title or '\r' in title:
         raise ValueError("请选择资料类型，并填写不超过 240 字的单行标题")
     if not content.strip():
         raise ValueError("资料正文不能为空")
 
 
-def catalog(path):
+def catalog(path, *, include_entries=False):
     with connect(path) as db:
         return [dict(r) for r in db.execute(
-            'SELECT id,kind,title,revision FROM companion_material ORDER BY kind,title,id')]
+            '''SELECT id,kind,title,revision FROM companion_material
+               WHERE ? OR kind!=? ORDER BY kind,title,id''', (include_entries, ENTRY))]
+
+
+def entry_memories(path):
+    with connect(path) as db:
+        return [r[0] for r in db.execute(
+            'SELECT content FROM companion_material WHERE kind=? ORDER BY rowid', (ENTRY,))]
+
+
+def import_entry_memories(path, entries):
+    # The same snapshot can arrive again after a timeout or backup restore. Keep edits and deletions.
+    with connect(path, write=True) as db:
+        db.execute('BEGIN IMMEDIATE')
+        for index, text in enumerate(entries):
+            if not text.strip():
+                continue
+            key = 'polaris-entry:' + hashlib.sha256(f'{index}:{text}'.encode()).hexdigest()
+            title = text.strip().splitlines()[0][:240]
+            db.execute("""INSERT INTO companion_material(id,kind,title,content,revision,create_key,source_id)
+                SELECT ?,?,?,?,1,?,? WHERE NOT EXISTS (
+                    SELECT 1 FROM companion_removed_import WHERE source_id=?)
+                ON CONFLICT(source_id) DO NOTHING""",
+                ('entry-' + uuid.uuid4().hex[:16], ENTRY, title, text, key, key, key))
 
 
 def read(path, identifier):
@@ -118,7 +153,7 @@ def create(path, kind, title, content, key=None, *, source_id=None, summary=None
         if prior:
             identifier = prior['id']
         else:
-            identifier = ('card-' if kind == CATEGORIES[0] else 'ref-') + uuid.uuid4().hex[:16]
+            identifier = {'信息卡': 'card-', '长期资料': 'ref-', ENTRY: 'entry-'}[kind] + uuid.uuid4().hex[:16]
             db.execute('INSERT INTO companion_material VALUES (?,?,?,?,1,?,?,?)',
                        (identifier, kind, title, content, key, initial, source_id))
             if summary is not None:
@@ -286,7 +321,7 @@ def original_document(row):
 
 
 def sources(db, kinds):
-    if set(kinds) & set(CATEGORIES):
+    if set(kinds) & set(MATERIAL_KINDS):
         for row in db.execute('SELECT id,kind,title,content,revision FROM companion_material ORDER BY id'):
             if row['kind'] in kinds:
                 yield (row['id'], row['kind'], row['title'], row['content'], str(row['revision']))

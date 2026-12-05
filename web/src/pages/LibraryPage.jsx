@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MarkdownProjection } from "../components/MarkdownProjection.jsx";
 import "./library.css";
 
-const categories = ["信息卡", "长期资料"];
+const categories = ["条目记忆", "信息卡", "长期资料"];
 const endpoint = "/__serein/library-api/";
 
 async function request(path, method = "GET", payload) {
@@ -62,7 +62,7 @@ function HistoryPanel({ data, busy, onSelect, onRestore }) {
 
 export function LibraryPage() {
   const [catalog, setCatalog] = useState([]);
-  const [group, setGroup] = useState("信息卡");
+  const [group, setGroup] = useState(categories[0]);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("");
   const [results, setResults] = useState(null);
@@ -160,7 +160,8 @@ export function LibraryPage() {
     finally { setBusy(false); }
   }
   async function remove() {
-    if (!window.confirm(`删除${doc.kind}「${doc.title}」？删除后，资料目录、搜索和自动召回都会移除这份资料。`)) return;
+    const effect = doc.kind === "条目记忆" ? "下一次对话将不再带上这条记忆。" : "删除后，资料目录、搜索和自动召回都会移除这份资料。";
+    if (!window.confirm(`删除${doc.kind}「${doc.title}」？${effect}`)) return;
     setBusy(true); setNotice("");
     try {
       const result = await request("materials/" + doc.id, "DELETE", { expected_revision: doc.revision });

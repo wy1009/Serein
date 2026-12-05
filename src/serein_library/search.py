@@ -9,7 +9,7 @@ from functools import lru_cache
 from itertools import islice
 from threading import Lock
 
-from .store import CATEGORIES, SourceUnavailable, catalog, connect, passages, read, sources
+from .store import CATEGORIES, MATERIAL_KINDS, ENTRY, SourceUnavailable, catalog, connect, passages, read, sources
 
 KINDS = (*CATEGORIES, '事件', '原文')
 STRONG_RELEVANCE = 0.5
@@ -36,7 +36,7 @@ def chunks(path, kinds):
 
 def fill(path, profile, embed, corpus, batch_size=8):
     from serein.recall.embedding_batches import request_batches
-    materials_only = all(row[0] in CATEGORIES for row in corpus.values())
+    materials_only = all(row[0] in MATERIAL_KINDS for row in corpus.values())
     with _index_locks[materials_only]:
         with connect(path) as db:
             have = {tuple(r) for r in db.execute(
@@ -114,7 +114,7 @@ def candidates(corpus, lexical, semantic, limit):
 
 
 def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
-    if not query.strip() or not 1 <= limit <= 30 or not kinds or set(kinds)-set(KINDS):
+    if not query.strip() or not 1 <= limit <= 30 or not kinds or set(kinds)-set((*KINDS, ENTRY)):
         raise ValueError("请提供搜索词、有效类型和 1 到 30 之间的条数")
     query = query.strip()
     path = settings.database
@@ -136,7 +136,7 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
         with connect(path) as db:
             sql = 'SELECT id,stamp,part,embedding FROM companion_search_vector WHERE profile=?'
             args = [profile]
-            if set(kinds) <= set(CATEGORIES):
+            if set(kinds) <= set(MATERIAL_KINDS):
                 sql += ' AND id IN (SELECT id FROM companion_material)'
             vectors = [((r[0],r[1],r[2]),r[3]) for r in db.execute(sql,args)]
     except Exception as exc:
@@ -194,7 +194,7 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
             continue
         item = {'id':identifier,'kind':kind,'title':title,'passage':body,'part':n+1,
                 'matched_by':pool[k]['via'],'relevance':scores.get(k)}
-        if kind in CATEGORIES:
+        if kind in MATERIAL_KINDS:
             try:
                 doc = read(path,identifier)
             except SourceUnavailable:
