@@ -61,7 +61,9 @@ def routes(settings, services, auth):
 
     @router.post('/api/fact-events/revise')
     def revise(body: dict):
-        return written(events.revise(body.get('item_id',''),**{k:v for k,v in body.items() if k in ('title','body','importance','recallable')}))
+        if 'recallable' in body:
+            return JSONResponse(status_code=400, content={'error':'事件自动浮现由归档状态决定'})
+        return written(events.revise(body.get('item_id',''),**{k:v for k,v in body.items() if k in ('title','body','importance')}))
 
     @router.post('/api/fact-events/status')
     def status(body: dict):
@@ -70,10 +72,6 @@ def routes(settings, services, auth):
     @router.post('/api/fact-events/delete')
     def delete(body: dict):
         return written(events.delete(body.get('item_id','')))
-
-    @router.post('/api/fact-events/recallable-review')
-    def review(body: dict):
-        return written(events.review_event_recallable(body.get('reviews'),apply=bool(body.get('apply',False))))
 
     @router.post('/api/fact-events/injected')
     def injected(body: dict):

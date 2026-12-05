@@ -34,7 +34,6 @@ SOURCE_KEY_LOOKUP_MAX_KEYS = 4000
 SOURCE_KEY_LOOKUP_RESULT_LIMIT = 20
 SOURCE_KEY_LOOKUP_SQL_CHUNK = 300
 MAX_SOURCE_REFS_PER_ITEM = 4000
-_UNSET = object()
 
 
 class FactEventSettlementBlockedError(ValueError):
@@ -267,6 +266,9 @@ class FactEventStore:
             try:
                 for index, item in prepared:
                     result = self._write_one(conn, item, now=now)
+                    if result["status"] == "inserted" and item["item_type"] == "event" and item["supersedes_item_id"]:
+                        conn.execute("INSERT INTO fact_event_replacement_edges VALUES (?, ?, ?)",
+                                     (item["supersedes_item_id"], result["item_id"], now))
                     results.append({"index": index, **result})
                     if result["status"] == "inserted":
                         inserted += 1
@@ -1137,6 +1139,7 @@ class FactEventStore:
             }
 
         supersedes_id = item["supersedes_item_id"]
+        status = "active"
         if supersedes_id:
             previous = conn.execute(
                 "SELECT item_type, status FROM fact_events WHERE item_id=?",
@@ -1146,6 +1149,10 @@ class FactEventStore:
                 return {"status": "rejected", "error": "supersedes item not found"}
             if str(previous["item_type"]) != item["item_type"]:
                 return {"status": "rejected", "error": "supersedes item type mismatch"}
+            if item["item_type"] == "event":
+                if previous["status"] not in {"active", "archived"}:
+                    return {"status": "rejected", "error": "event has already been replaced or deleted"}
+                status = previous["status"]
 
         conn.execute(
             """
@@ -1155,7 +1162,7 @@ class FactEventStore:
                 local_start_time, local_end_time, source_started_at,
                 source_ended_at, supersedes_item_id, created_at, updated_at,
                 fact_type, atomic_question
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 item["item_id"],
@@ -1167,6 +1174,7 @@ class FactEventStore:
                 item["body"],
                 item["importance"],
                 item["recallable"],
+                status,
                 item["local_date"],
                 item["local_end_date"],
                 item["local_start_time"],
@@ -1210,9 +1218,9 @@ class FactEventStore:
                 """
                 UPDATE fact_events
                 SET status='superseded', updated_at=?
-                WHERE item_id=? AND status='active'
+                WHERE item_id=? AND status=?
                 """,
-                (now, supersedes_id),
+                (now, supersedes_id, status),
             )
         return {
             "status": "inserted",
@@ -1449,9 +1457,8 @@ class FactEventStore:
         title: Any = None,
         body: Any = None,
         importance: Any = None,
-        recallable: Any = _UNSET,
     ) -> dict[str, Any]:
-        """Revise prose by superseding the item; update Event recallability as metadata."""
+        """Revise prose by superseding the item."""
 
         current = self.read(item_id, include_sources=True)
         if current is None:
@@ -1465,22 +1472,12 @@ class FactEventStore:
         next_importance = current["importance"] if importance is None else importance
         if item_type == "event":
             next_importance = current["importance"]
-        prose_changed = (
-            next_title != str(current.get("title") or "")
-            or next_body != str(current.get("body") or "")
-        )
-        next_recallable = recallable
-        if recallable is _UNSET:
-            next_recallable = (
-                None if item_type == "event" and prose_changed else current.get("recallable")
-            )
         candidate = _normalize_item(
             {
                 "type": item_type,
                 "title": next_title,
                 "body": next_body,
                 "importance": next_importance,
-                "recallable": next_recallable,
                 "fact_type": current.get("fact_type", ""),
                 "atomic_question": current.get("atomic_question", ""),
                 "supersedes_item_id": str(current["item_id"]),
@@ -1534,88 +1531,6 @@ class FactEventStore:
             "status": "superseded",
             "previous_item_id": str(current["item_id"]),
             "item": self.read(str(written["item_id"]), include_sources=True),
-        }
-
-    def review_event_recallable(
-        self,
-        reviews: Any,
-        *,
-        apply: bool = False,
-    ) -> dict[str, Any]:
-        """Validate an audited Event recallability batch and optionally apply it atomically."""
-
-        if not isinstance(reviews, list) or not reviews:
-            raise ValueError("reviews must be a non-empty list")
-        if len(reviews) > 1000:
-            raise ValueError("reviews must contain at most 1000 items")
-
-        normalized: list[tuple[str, str, int | None]] = []
-        seen: set[str] = set()
-        for index, review in enumerate(reviews):
-            if not isinstance(review, dict):
-                raise ValueError(f"reviews[{index}] must be an object")
-            item_id = _required_identifier(review.get("item_id"), "item_id", 128)
-            fingerprint = _required_identifier(
-                review.get("fingerprint"), "fingerprint", 128
-            )
-            value = review.get("recallable")
-            if value is not None and type(value) is not bool:
-                raise ValueError(f"reviews[{index}].recallable must be boolean or null")
-            if item_id in seen:
-                raise ValueError(f"duplicate item_id: {item_id}")
-            seen.add(item_id)
-            normalized.append(
-                (item_id, fingerprint, None if value is None else int(value))
-            )
-
-        with closing(self._connect()) as conn:
-            if apply:
-                conn.execute("BEGIN IMMEDIATE")
-            checked: list[dict[str, Any]] = []
-            for item_id, fingerprint, value in normalized:
-                row = conn.execute(
-                    """
-                    SELECT item_id, fingerprint, item_type, status, recallable
-                    FROM fact_events
-                    WHERE item_id=?
-                    """,
-                    (item_id,),
-                ).fetchone()
-                if row is None:
-                    raise ValueError(f"item not found: {item_id}")
-                if str(row["item_type"]) != "event":
-                    raise ValueError(f"item is not an Event: {item_id}")
-                if str(row["status"]) != "active":
-                    raise ValueError(f"Event is not active: {item_id}")
-                if str(row["fingerprint"]) != fingerprint:
-                    raise ValueError(f"fingerprint changed: {item_id}")
-                checked.append(
-                    {
-                        "item_id": item_id,
-                        "fingerprint": fingerprint,
-                        "before": (
-                            None if row["recallable"] is None else bool(row["recallable"])
-                        ),
-                        "recallable": None if value is None else bool(value),
-                    }
-                )
-
-            if apply:
-                now = _now()
-                conn.executemany(
-                    "UPDATE fact_events SET recallable=?, updated_at=? WHERE item_id=?",
-                    [(value, now, item_id) for item_id, _fingerprint, value in normalized],
-                )
-                conn.commit()
-
-        return {
-            "ok": True,
-            "applied": bool(apply),
-            "reviewed": len(checked),
-            "changed": sum(
-                item["before"] != item["recallable"] for item in checked
-            ),
-            "items": checked,
         }
 
     def set_status(self, item_id: str, status: str) -> dict[str, Any]:
@@ -2090,13 +2005,11 @@ def _normalize_item(raw: Any) -> dict[str, Any]:
     if not 1 <= importance <= 5:
         raise ValueError("importance must be an integer from 1 to 5")
     raw_recallable = raw.get("recallable")
-    recallable = None
     if item_type == "fact" and raw_recallable is not None:
         raise ValueError("fact must not carry recallable")
     if item_type == "event" and raw_recallable is not None:
         if type(raw_recallable) is not bool:
             raise ValueError("event recallable must be true, false, or null")
-        recallable = raw_recallable
 
     refs_raw = raw.get("source_refs")
     if not isinstance(refs_raw, list) or not refs_raw:
@@ -2148,7 +2061,7 @@ def _normalize_item(raw: Any) -> dict[str, Any]:
         "title": title,
         "body": body,
         "importance": importance,
-        "recallable": recallable,
+        "recallable": True if item_type == "event" else None,
         "supersedes_item_id": supersedes_id,
         "fact_type": fact_type,
         "atomic_question": atomic_question,

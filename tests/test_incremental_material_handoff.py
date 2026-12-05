@@ -90,10 +90,6 @@ def test_full_event_extension_recovers_without_repeating_impossible_append(setti
         return output
     assert asyncio.run(p.advance(settings.database,include_recent=True,runner=initial))['events']==1
     old, = _active_details(settings.database)
-    if not material_review:
-        from serein.compat.events import Events
-        Events(settings.database).revise(old['item_id'],recallable=False)
-        old, = _active_details(settings.database)
     if protected:
         with Store(settings.database) as store:
             source_id=store.conn.execute('SELECT source_id FROM evidence_bindings WHERE document_id=?',

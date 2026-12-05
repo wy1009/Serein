@@ -40,7 +40,7 @@ def test_full_source_coverage_keeps_state_and_deduplicates_scene_snapshots(tmp_p
         assert report["inserted_events"] == 2
         assert store.surface_state("event_a")["can_surface"]
         assert store.read("event_b")["lifecycle"] == "archived"
-        assert store.read("event_b")["manual_surface"] is None
+        assert store.surface_state("event_b")["reasons"] == ["archived"]
         assert store.conn.execute("SELECT count(*) FROM sources").fetchone()[0] == 2
         supporting = store.add_source(encode(["assistant_bridge", "1", "2"]), "supporting words")
         store.bind("scene_one", supporting, record_action=False)

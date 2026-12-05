@@ -44,15 +44,20 @@ def import_events(store, snapshot):
                 # The old table has no revision counter/history table. Retain
                 # its row as the import baseline; do not invent prior edits.
                 store.create(event_id, "event", event["title"], event["body"],
-                             lifecycle=lifecycle, manual_surface=event["recallable"], metadata=event,
+                             lifecycle=lifecycle, manual_surface=True, metadata=event,
                              created_at=event["created_at"], updated_at=event["updated_at"])
                 if lifecycle == "deleted":
                     store.record_deletion(event_id, event["updated_at"], event)
                 inserted += 1
             saved = store.read(event_id)
+            # A replay may find an exact pre-upgrade import. Preserve unrelated holds.
+            if (not fresh and saved and saved["metadata"] == event and saved["revision"] == 1
+                    and saved["manual_surface"] == event["recallable"] and saved["manual_surface"] != 1):
+                store.set_manual_surface(event_id, True)
+                saved = store.read(event_id)
             if (not saved or saved["kind"] != "event" or saved["body_md"] != event["body"] or
                     saved["title"] != event["title"] or saved["metadata"] != event or
-                    saved["lifecycle"] != lifecycle or saved["manual_surface"] != event["recallable"] or
+                    saved["lifecycle"] != lifecycle or saved["manual_surface"] != 1 or
                     saved["revision"] != 1):
                 raise Conflict(f"Event differs from source: {event_id}")
 

@@ -1,7 +1,6 @@
 const actions = {
   archive: { path: "set-fact-event-status", body: { status: "archived" } },
   restore: { path: "set-fact-event-status", body: { status: "active" } },
-  mute: { path: "revise-fact-event", body: { recallable: false } },
   delete: { path: "delete-fact-event", body: {} },
 };
 
@@ -34,7 +33,7 @@ export async function runEventBatch(ids, action, { request = fetch, onProgress =
       } else {
         const item = payload.item;
         if (item?.item_id !== itemId || item.item_type !== "event"
-          || (action === "mute" ? item.recallable !== false : item.status !== operation.body.status)) {
+          || item.status !== operation.body.status) {
           throw new Error("未收到完整的保存回执，请刷新核对后重试。");
         }
         completed.add(itemId);

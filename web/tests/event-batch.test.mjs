@@ -27,7 +27,7 @@ test("mixed results preserve failures and only acknowledge persisted archive rec
 });
 
 test("HTTP 200 without the requested result does not clear selection", async () => {
-  for (const action of ["archive", "restore", "mute", "delete"]) {
+  for (const action of ["archive", "restore", "delete"]) {
     const payload = action === "restore" ? { item: event("wrong-id") } : { item: event("a"), deleted: 1 };
     const result = await runEventBatch(["a"], action, { request: async () => response(payload) });
     assert.equal(result.completed.size, 0);
@@ -35,18 +35,13 @@ test("HTTP 200 without the requested result does not clear selection", async () 
   }
 });
 
-test("mute sends no prose or lifecycle changes, restore does not re-enable recall", async () => {
-  const muted = event("a", { status: "archived", recallable: false });
-  const result = await runEventBatch(["a"], "mute", { request: async (url, options) => {
-    assert.equal(url, "/__serein/memory/revise-fact-event");
-    assert.deepEqual(JSON.parse(options.body), { itemId: "a", recallable: false });
-    return response({ item: muted });
-  } });
-  assert.deepEqual(applyEventBatch([event("a")], result.receipts), [muted]);
-  await runEventBatch(["a"], "restore", { request: async (url, options) => {
+test("restoring an event only changes its lifecycle", async () => {
+  const result = await runEventBatch(["a"], "restore", { request: async (url, options) => {
+    assert.equal(url, "/__serein/memory/set-fact-event-status");
     assert.deepEqual(JSON.parse(options.body), { itemId: "a", status: "active" });
-    return response({ item: { ...muted, status: "active" } });
+    return response({ item: event("a", { status: "active" }) });
   } });
+  assert.deepEqual([...result.completed], ["a"]);
 });
 
 test("delete honors revision-family receipts and avoids deleting family members twice", async () => {
@@ -67,10 +62,10 @@ test("search and detail projections update existing matches without introducing 
 });
 
 test("network failure keeps its target pending and allows later items to finish", async () => {
-  const result = await runEventBatch(["a", "b"], "mute", { request: async (_, options) => {
+  const result = await runEventBatch(["a", "b"], "archive", { request: async (_, options) => {
     const { itemId } = JSON.parse(options.body);
     if (itemId === "a") throw new DOMException("timeout", "TimeoutError");
-    return response({ item: event(itemId, { recallable: false }) });
+    return response({ item: event(itemId, { status: "archived" }) });
   } });
   assert.deepEqual([...result.completed], ["b"]);
   assert.equal(result.failures[0].itemId, "a");

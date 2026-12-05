@@ -194,6 +194,9 @@ class Services:
 class Application:
     def __init__(self, settings: Settings, *, extension_factories=None):
         self.settings = settings
+        if settings.writable and settings.database.is_file():
+            from .compat.events import Events
+            Events(settings.database).upgrade_event_recall()
         self.services = Services(settings)
         self.contributions = Contributions(tools={
             "memory_read": self.services.read,

@@ -1688,18 +1688,9 @@ def settle(database,batch,data,routed,plans):
                 title=bases[0]['title'];body=bases[0]['body']+'\n\n'+written['event_draft'].strip()
                 if len(body)>latest.EVENT_BODY_ACCEPT_MAX_CHARS:
                     raise FactEventSettlementBlockedError('旧正文与新增段落总计超过 1500 字符，未保存；请压缩新增段落或明确重建为整篇 rewrite，旧正文与原话仍保留。')
-                recallable=None if bases[0]['recallable'] is None else bool(bases[0]['recallable'])
             else:
                 title=written['title'];body=written['event_draft']
-                recall_bases=bases
-                if event.get('capacity_recovery',{}).get('action')=='create':
-                    recall_bases=[b for b in component['base_event_candidates']
-                                  if b['event_id']==event['capacity_recovery']['base_event_id']]
-                # Evidence is already accepted. Preserve a predecessor's manual
-                # closure; the Writer never chooses surfacing eligibility.
-                recallable=(False if any(b.get('recallable') == 0 for b in recall_bases) else
-                            None if any(b.get('recallable') is None for b in recall_bases) else True)
-            item={'type':'event','title':title,'body':body,'recallable':recallable,'source_refs':refs,
+            item={'type':'event','title':title,'body':body,'recallable':True,'source_refs':refs,
                 'origin_id':'assistant_bridge:'+batch['id']+':'+str(len(items))}
             if bases:
                 item.update(supersedes_item_ids=[b['event_id'] for b in bases],expected_predecessors=[{'item_id':b['event_id'],'fingerprint':b['fingerprint'],

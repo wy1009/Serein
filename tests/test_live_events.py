@@ -33,7 +33,7 @@ def test_event_write_replay_edit_and_read_share_transaction(events):
         assert obj['document']['body_md']=='一起看雨'
         assert obj['surface_state']['can_surface']
         assert obj['evidence'][0]['content']=='我们一起看雨吧'
-    revised=events.revise(key,body='约好了下雨时一起看雨',recallable=True)
+    revised=events.revise(key,body='约好了下雨时一起看雨')
     successor=revised['item']['item_id']
     with Reader(events.db_path) as reader:
         assert reader.read(key)['status']=='superseded'

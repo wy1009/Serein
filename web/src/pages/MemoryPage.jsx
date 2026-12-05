@@ -94,6 +94,14 @@ function sereinSourceIdForScene(scene) {
 const memoryTypeLabels = { scene: "Scene", event: "事件", fact: "事实", preference: "喜好" };
 let factEventListLoadInFlight = null;
 
+function eventSurfaceLabel(item) {
+  if (item.status === "archived") return "已归档，不自动浮现";
+  if (item.status !== "active") return "旧版本，不自动浮现";
+  if (item.surface_state?.reasons?.includes("covered_by_scene")) return "Scene 已覆盖，不自动浮现";
+  if (item.surface_state?.can_surface === false) return "当前不自动浮现";
+  return "可自动浮现";
+}
+
 function factEventSourceCount(item) {
   if (Array.isArray(item?.source_refs)) return item.source_refs.length;
   const count = Number(item?.source_count);
@@ -180,32 +188,7 @@ function FactEventDetail({ item, onClose, onRevised, onStatusChanged, onDeleted,
       onRevised(item.item_id, payload.item);
       setEditing(false);
       setState("saved");
-      setMessage(
-        payload.status === "superseded" && item.item_type === "event"
-          ? "已保存为新的修订版；请重新审核是否允许自动浮现"
-          : "已保存",
-      );
-    } catch (error) {
-      setState("error");
-      setMessage(error.message || "保存失败");
-    }
-  };
-
-  const setRecallable = async (value) => {
-    if (item.item_type !== "event") return;
-    setState("saving");
-    setMessage("");
-    try {
-      const response = await fetch("/__serein/memory/revise-fact-event", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ itemId: item.item_id, recallable: value }),
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.item) throw new Error(payload.message || payload.error || "保存失败");
-      onRevised(item.item_id, payload.item);
-      setState("saved");
-      setMessage(value === true ? "已允许自动浮现" : value === false ? "已关闭自动浮现" : "已设为未审核");
+      setMessage("已保存");
     } catch (error) {
       setState("error");
       setMessage(error.message || "保存失败");
@@ -269,7 +252,6 @@ function FactEventDetail({ item, onClose, onRevised, onStatusChanged, onDeleted,
               </>
             ) : (
               <>
-                {item.item_type==='event' && <MemoryPrivacyButton key={item.item_id} id={'event:' + item.item_id}/>}
                 {item.item_type==='event'&&<button type="button" aria-pressed={favorite} disabled={!favoriteReady} onClick={toggleFavorite}><Heart size={14} weight={favorite?'fill':'light'}/>{favorite?'已收藏':'收藏'}</button>}
                 <button type="button" onClick={() => setEditing(true)} disabled={state === "saving"}>
                   <PencilSimple size={14} weight="light" aria-hidden="true" />编辑正文
@@ -293,21 +275,12 @@ function FactEventDetail({ item, onClose, onRevised, onStatusChanged, onDeleted,
           <span>{memoryTypeLabels[item.item_type]}</span>
           <span><LinkSimple size={15} weight="light" aria-hidden="true" />{factEventSourceCount(item)} 条原文</span>
           {item.item_type === "event" ? (
-            <label className="fact-event-recallable">
-              自动浮现
-              <select
-                value={item.recallable == null ? "" : String(item.recallable)}
-                disabled={state === "saving"}
-                onChange={(event) => setRecallable(event.target.value === "" ? null : event.target.value === "true")}
-              >
-                <option value="">未审核</option>
-                <option value="true">允许</option>
-                <option value="false">关闭</option>
-              </select>
-            </label>
+            <div className="scene-detail__edit-actions event-surface-status">
+              <span>{eventSurfaceLabel(item)}</span>
+              <MemoryPrivacyButton key={item.item_id} id={'event:' + item.item_id}/>
+            </div>
           ) : <span>不参与普通召回</span>}
-          {item.status !== "active" ? <span>{item.status === "archived" ? "已归档" : "旧版本"}</span> : null}
-          {item.surface_state?.reasons?.includes("covered_by_scene") ? <span>原文已被 Scene 完整保存，当前不自动浮现</span> : null}
+          {item.item_type !== "event" && item.status !== "active" && <span>{item.status === "archived" ? "已归档" : "旧版本"}</span>}
         </div>
         {message ? <p className={`fact-event-detail__message${state === "error" ? " is-error" : ""}`} role={state === "error" ? "alert" : "status"}>{message}</p> : null}
       </header>
@@ -1028,7 +1001,7 @@ export function MemoryPage() {
         applyEventBatch(Object.values(current), result.receipts).map(item => [item.item_id, item]),
       ));
       setSelectedEventIds(new Set(result.failures.map(failure => failure.itemId)));
-      const labels = { archive: "归档", restore: "取消归档", mute: "设为不自动浮现", delete: "删除" };
+      const labels = { archive: "归档", restore: "取消归档", delete: "删除" };
       const succeeded = ids.filter(id => result.completed.has(id)).length;
       const firstFailure = result.failures[0];
       const failedItem = firstFailure && activeFactEvents.find(item => item.item_id === firstFailure.itemId);
@@ -1198,7 +1171,6 @@ export function MemoryPage() {
                   disabled={eventAction.busy || !selectedEventIds.size}>
                   <Archive size={15} weight="light" aria-hidden="true" />{view === "archived" ? "取消归档" : "归档"}
                 </button>
-                <button type="button" onClick={() => manageSelectedEvents("mute")} disabled={eventAction.busy || !selectedEventIds.size}>不自动浮现</button>
                 <button className="is-danger" type="button" onClick={() => manageSelectedEvents("delete")} disabled={eventAction.busy || !selectedEventIds.size}>
                   <Trash size={15} weight="light" aria-hidden="true" />删除
                 </button>
@@ -1358,7 +1330,7 @@ export function MemoryPage() {
                       <span className="scene-entry__meta">
                         <span><LinkSimple size={15} weight="light" aria-hidden="true" />{factEventSourceCount(item)} 条原文</span>
                         <span>{item.item_type === "event"
-                          ? item.status==='archived' ? '已归档，不自动浮现' : item.surface_state?.reasons?.includes("covered_by_scene") ? "Scene 已覆盖，不自动浮现" : item.recallable === true ? "可自动浮现" : item.recallable === false ? "不自动浮现" : "召回资格未审核"
+                          ? eventSurfaceLabel(item)
                           : "不参与普通召回"}</span>
                         {item.injection_count ? <span>已注入 {item.injection_count} 次</span> : null}
                       </span>

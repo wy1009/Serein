@@ -682,7 +682,7 @@ function RecallSimulator({thresholdTrial,onClearThresholdTrial}) {
                         </header>
                         <dl>
                           <div><dt>候选分数</dt><dd>{passageCandidateScore(candidate)}</dd></div>
-                          <div><dt>自动浮现</dt><dd>{candidate.owner_kind !== "event" ? "Scene 按自身合同" : candidate.recallable === true ? "允许" : candidate.recallable === false ? "关闭" : "未审核（仅 shadow）"}</dd></div>
+                          <div><dt>自动浮现</dt><dd>{candidate.owner_kind !== "event" ? "Scene 按自身合同" : candidate.recallable === true ? "允许" : candidate.recallable === false ? "关闭" : "未记录"}</dd></div>
                           <div><dt>发现来源</dt><dd>{(candidate.candidate_sources || []).map((source) => recallCandidateSourceLabels[source] || source).join(" · ") || "未记录"}</dd></div>
                           <div><dt>命中 cue / 词语</dt><dd>{[...(candidate.matched_cues || []), ...(candidate.specific_terms || [])].join(" · ") || "—"}</dd></div>
                         </dl>

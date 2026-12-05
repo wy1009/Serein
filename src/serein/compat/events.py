@@ -78,6 +78,15 @@ class Events(FactEventStore):
                         INSERT OR IGNORE INTO event_projection_pending VALUES (NEW.event_id);
                     END;
                 ''')
+                conn.project = True
+                with conn:
+                    migrate_event_recall(conn)
+
+    def upgrade_event_recall(self):
+        """Apply the upgrade when serving an already initialized or restored database."""
+        with closing(self._connect()) as conn, conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='event_projection_pending'").fetchone():
+                migrate_event_recall(conn)
 
     def _connect(self):
         # Neither reads nor writes create a typo-path database.
@@ -129,6 +138,8 @@ class Events(FactEventStore):
             written = self._write_one(conn, candidate, now=now())
             if written['status'] != 'inserted':
                 raise ValueError(written.get('error') or 'Revision did not create a new Event')
+            conn.execute('INSERT INTO fact_event_replacement_edges VALUES (?, ?, ?)',
+                         (key, written['item_id'], now()))
             updated = conn.execute('SELECT item_id,updated_at FROM fact_events WHERE item_id=?',
                                    (written['item_id'],)).fetchone()
             return {'status': 'superseded', 'previous_event_id': key,
@@ -197,6 +208,15 @@ def _protected_append_preserves(conn, predecessor_id):
             and successor['recallable'] == predecessor['recallable']
             and str(successor['body']).startswith(str(predecessor['body']) + '\n\n')
             and bool(str(successor['body'])[len(str(predecessor['body'])) + 2:].strip()))
+
+
+def migrate_event_recall(conn):
+    # Keep independent document holds, e.g. an invalidated source awaiting reprocessing.
+    eligible = """item_type='event' AND status IN ('active','archived') AND recallable IS NOT 1
+        AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.id=fact_events.item_id
+            AND d.manual_surface IS 0 AND fact_events.recallable IS NULL)"""
+    if conn.execute("SELECT 1 FROM fact_events WHERE " + eligible + " LIMIT 1").fetchone():
+        conn.execute("UPDATE fact_events SET recallable=1 WHERE " + eligible)
 
 
 def project_events(conn):
@@ -275,6 +295,7 @@ def seed_events(database, source_database):
                 cursor = source.execute('SELECT * FROM '+table)
                 columns = [column[0] for column in cursor.description]
                 conn.executemany('INSERT INTO '+table+' ('+','.join(columns)+') VALUES ('+','.join('?' for _ in columns)+')', cursor.fetchall())
+            migrate_event_recall(conn)
             conn.commit()
         except BaseException:
             conn.rollback()

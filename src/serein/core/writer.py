@@ -199,6 +199,8 @@ class Writer:
                 raise ValueError("Unsupported lifecycle")
             self.store.set_lifecycle(doc["id"], request["lifecycle"])
         if "can_surface" in request:
+            if doc["kind"] == "event":
+                raise ValueError("Archive or restore an Event to change its surfacing")
             self.store.set_manual_surface(doc["id"], request["can_surface"])
         mark = self._favorite(doc['id'], request['favorite']) if request.get('favorite') is not None else {}
         if mark and not {'lifecycle','can_surface'} & request.keys():

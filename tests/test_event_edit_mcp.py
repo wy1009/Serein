@@ -69,7 +69,7 @@ def test_mcp_correction_retains_versions_sources_and_manual_surface(runtime, pri
     assert previous['body'] == old['body'] and previous['status'] == 'superseded'
     current = events.read(updated['event_id'])
     assert current['title'] == old['title'] and current['body'] == 'We met Wednesday.'
-    assert current['recallable'] is False
+    assert current['recallable'] is True
     fields = ('source_system', 'session_id', 'message_id', 'role', 'content', 'content_sha256')
     assert [{k: r[k] for k in fields} for r in current['source_refs']] == [
         {k: r[k] for k in fields} for r in old['source_refs']]
@@ -169,3 +169,20 @@ def test_read_only_surface_does_not_expose_event_edit(runtime):
     settings, _, _ = runtime
     server = create_server(Application(replace(settings, writable=False)))
     assert 'edit_event' not in {t.name for t in asyncio.run(server.list_tools())}
+
+
+def test_dashboard_revision_preserves_archive_and_restore_reenables_recall(runtime):
+    settings, events, old = runtime
+    old_id = old['item_id']
+    first = events.revise(old_id, body='Corrected while active')['item']
+    assert first['recallable'] is True
+    events.set_status(first['item_id'], 'archived')
+    last = events.revise(first['item_id'], title='Corrected while archived')['item']
+    with Store(settings.database, read_only=True) as store:
+        assert store.surface_state(last['item_id'])['reasons'] == ['archived']
+        assert not store.surface_state(first['item_id'])['can_surface']
+        assert store.conn.execute('SELECT successor_id FROM event_replacements WHERE predecessor_id=?',
+                                  (first['item_id'],)).fetchone()[0] == last['item_id']
+    events.set_status(last['item_id'], 'active')
+    with Store(settings.database, read_only=True) as store:
+        assert store.surface_state(last['item_id'])['can_surface']

@@ -51,13 +51,19 @@ def test_normal_extension_appends_and_preserves_existing_settings_and_sources(se
 
 @pytest.mark.parametrize('manual', [False, None])
 @pytest.mark.parametrize('action', ['extend', 'rewrite'])
-def test_continuation_preserves_manual_closure_or_unreviewed_state(settings, manual, action):
+def test_existing_event_migrates_and_continuation_remains_eligible(settings, manual, action):
     from serein.compat.events import Events
     ingest(settings)
     asyncio.run(p.advance(settings.database, include_recent=True, runner=synthetic_runner))
     with Store(settings.database, read_only=True) as store:
         key = store.conn.execute("SELECT item_id FROM fact_events WHERE status='active'").fetchone()[0]
-    Events(settings.database).revise(key, recallable=manual)
+    # Reproduce a pre-upgrade event and its document projection.
+    with Store(settings.database) as store:
+        store.conn.execute("UPDATE fact_events SET recallable=? WHERE item_id=?", (manual, key))
+        store.conn.execute("UPDATE documents SET manual_surface=? WHERE id=?", (manual, key))
+    Events(settings.database, initialize=True)
+    with Store(settings.database, read_only=True) as store:
+        assert store.surface_state(key)['can_surface']
     ingest(settings, 2)
     async def runner(role, request):
         result = output_for(role, request)
@@ -67,7 +73,7 @@ def test_continuation_preserves_manual_closure_or_unreviewed_state(settings, man
     assert asyncio.run(p.advance(settings.database, include_recent=True, runner=runner))['events'] == 1
     with Store(settings.database, read_only=True) as store:
         row = store.conn.execute("SELECT item_id,recallable FROM fact_events WHERE status='active'").fetchone()
-        assert row['recallable'] == (None if manual is None else 0)
+        assert row['recallable'] == 1
         assert store.read(row['item_id'])['manual_surface'] == row['recallable']
 
 
