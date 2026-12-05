@@ -13,7 +13,8 @@ const filename = process.env.SEREIN_WEB_AUTH_FILE;
 if (!filename) throw new Error('SEREIN_WEB_AUTH_FILE is required');
 const aruAuth = hasAruCredentials(filename);
 const basePath = '/' + (process.env.SEREIN_BASE_PATH || '/').split('/').filter(Boolean).join('/');
-const embeds = embeddedSessions(filename, basePath === '/' ? '/' : basePath + '/');
+const dashboardPath = basePath === '/' ? '/' : basePath + '/';
+const embeds = embeddedSessions(filename, dashboardPath);
 const requireBrowserAuth = aruAuth ? requireAruBrowserAuth : requireWebAuth;
 const core = new URL(process.env.SEREIN_MEMORY_URL);
 let publicOrigin = null;
@@ -141,6 +142,15 @@ const server = http.createServer(async (req, res) => {
     method: req.method, path: library ? "/v1/library/" + path.slice(libraryPrefix.length) : req.url, headers,
   }, upstream => {
     const responseHeaders = { ...upstream.headers };
+    if (embedded && path === dashboardPath && upstream.statusCode === 200 &&
+        upstream.headers['content-type']?.startsWith('text/html')) {
+      // Chromium uses frame-ancestors in preference to the edge proxy's SAMEORIGIN header.
+      responseHeaders['content-security-policy'] = [
+        ...[upstream.headers['content-security-policy'] || []].flat(),
+        "frame-ancestors 'self' polaris://app",
+      ];
+      responseHeaders['cache-control'] = 'private, no-store';
+    }
     if (res.hasHeader('Set-Cookie') && responseHeaders['set-cookie']) {
       responseHeaders['set-cookie'] = [...responseHeaders['set-cookie'], ...res.getHeader('Set-Cookie')];
     }
