@@ -7,10 +7,13 @@ import { memoryToken } from './sereinBackend.mjs';
 import { preview } from 'vite';
 import { hasAruCredentials, requireBrowserAuth as requireAruBrowserAuth, requireWebAuth as requireAruBasic } from './aru_serein_web_auth.mjs';
 import { requireWebAuth } from './webAuth.mjs';
+import { embeddedSessions } from './polarisSession.mjs';
 
 const filename = process.env.SEREIN_WEB_AUTH_FILE;
 if (!filename) throw new Error('SEREIN_WEB_AUTH_FILE is required');
 const aruAuth = hasAruCredentials(filename);
+const basePath = '/' + (process.env.SEREIN_BASE_PATH || '/').split('/').filter(Boolean).join('/');
+const embeds = embeddedSessions(filename, basePath === '/' ? '/' : basePath + '/');
 const requireBrowserAuth = aruAuth ? requireAruBrowserAuth : requireWebAuth;
 const core = new URL(process.env.SEREIN_MEMORY_URL);
 let publicOrigin = null;
@@ -61,8 +64,17 @@ const server = http.createServer(async (req, res) => {
     try { originOK = new URL(req.headers.origin).host === req.headers.host; } catch {}
     if (!originOK) { res.writeHead(403); res.end('Invalid origin'); return; }
   }
-  if (!chat && !oauth && !(await requireBrowserAuth(req, res, filename))) return;
-  if (path === '/__serein/gateway-key/copy' || path === '/__serein/gateway-key/rotate') {
+  const open = /^\/__serein\/polaris-open\/([A-Za-z0-9_-]{43})$/.exec(path);
+  if (req.method === 'GET' && open) return embeds.open(res, open[1]);
+  if (path === '/__serein/polaris-session') {
+    if (req.method !== 'POST' || req.headers.origin) { res.writeHead(403); res.end(); return; }
+    if (!(aruAuth ? requireAruBasic : requireWebAuth)(req, res, filename)) return;
+    return embeds.mint(res);
+  }
+  const embedded = embeds.consumeCookie(req);
+  if (!chat && !oauth && !embedded && !(await requireBrowserAuth(req, res, filename))) return;
+  const copyWebPassword = path === '/__serein/gateway-password/copy';
+  if (copyWebPassword || path === '/__serein/gateway-key/copy' || path === '/__serein/gateway-key/rotate') {
     const respond = (status, data) => {
       res.writeHead(status, {'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store',
         'X-Content-Type-Options':'nosniff'});
@@ -75,6 +87,14 @@ const server = http.createServer(async (req, res) => {
       return respond(403, {detail:'Same-origin JSON required'});
     }
     req.resume();
+    if (copyWebPassword) {
+      // A cookie-only session cannot recover the original password from the login digest.
+      const header = req.headers.authorization;
+      if (!header) return respond(409, {detail:'当前浏览器使用会话登录。请在浏览器密码管理器或已登录 App 的「服务器连接」查看网关密码。'});
+      if (!(aruAuth ? requireAruBasic : requireWebAuth)(req, res, filename)) return;
+      const basic = Buffer.from(header.slice(6), 'base64').toString('utf8');
+      return respond(200, {password: basic.slice(basic.indexOf(':') + 1)});
+    }
     if (path.endsWith('/copy')) {
       const key = memoryToken();
       return key ? respond(200, {key}) : respond(503, {detail:'Gateway Key 暂不可用。'});

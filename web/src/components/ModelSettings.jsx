@@ -29,8 +29,8 @@ function GatewayConnection() {
   const [status, setStatus] = useState("");
   const [working, setWorking] = useState(false);
 
-  async function requestKey(action) {
-    const response = await fetch(`/__serein/gateway-key/${action}`, {
+  async function requestKey(action, credential = "gateway-key") {
+    const response = await fetch(`/__serein/${credential}/${action}`, {
       method:"POST", headers:{"Content-Type":"application/json"}, body:"{}", cache:"no-store",
     });
     const payload = await response.json().catch(() => ({}));
@@ -100,6 +100,13 @@ function GatewayConnection() {
         })}>复制 Gateway Key</button>
         <button type="button" disabled={working} onClick={rotate}>更换 Gateway Key</button>
       </div>
+    </div>
+    <div className="settings-field"><span>网关网页登录密码</span>
+      <button type="button" disabled={working} onClick={()=>copy("网关密码", async()=>{
+        const {password} = await requestKey("copy", "gateway-password");
+        if (!password) throw new Error("未取得网关密码。");
+        return password;
+      })}>复制网关密码</button>
     </div>
     {status && <p role="status">{status}</p>}
   </section>;

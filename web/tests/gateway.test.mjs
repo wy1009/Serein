@@ -107,6 +107,29 @@ test('gateway separates web auth from API auth, saves settings and streams respo
       assert.ok(requests.some(r=>r.path===path&&r.method===method&&r.forwardedHost==='memory.example'&&r.forwardedProto==='https'));
     }
     const auth={Authorization:basic('password-one')};
+    const mint = headers => fetch(base + '/__serein/polaris-session', {method:'POST', headers});
+    assert.equal((await mint({})).status, 401);
+    assert.equal((await mint({...auth, Origin:base})).status, 403);
+    const {ticket} = await (await mint(auth)).json();
+    const open = () => fetch(base + '/__serein/polaris-open/' + ticket, {redirect:'manual'});
+    const handoff = await open();
+    assert.equal(handoff.status, 303);
+    assert.equal(handoff.headers.get('location'), '/#materials');
+    const cookie = handoff.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly; SameSite=None; Partitioned/);
+    const session = {Cookie:cookie.split(';')[0]};
+    assert.equal((await open()).status, 401);
+    assert.equal((await fetch(base + '/__serein/settings', {headers:session})).status, 200);
+    assert.equal((await fetch(base + '/v1/models', {headers:session})).status, 401);
+    const copyPassword = headers => fetch(base + '/__serein/gateway-password/copy', {
+      method:'POST', headers:{Origin:base, 'Content-Type':'application/json', ...headers}, body:'{}',
+    });
+    assert.equal((await copyPassword({})).status, 401);
+    assert.equal((await copyPassword(session)).status, 409);
+    assert.equal((await copyPassword({...auth, Origin:'https://example.invalid'})).status, 403);
+    const copied = await copyPassword(auth);
+    assert.equal(copied.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await copied.json(), {password:'password-one'});
     const page=await fetch(base,{headers:auth});assert.equal(page.status,200);
     assert.ok(!(await page.text()).includes('synthetic-api-key'));
     const settings=await fetch(base+'/__serein/settings',{headers:auth});assert.equal(settings.status,200);
@@ -337,6 +360,7 @@ test('gateway separates web auth from API auth, saves settings and streams respo
     assert.equal((await fetch(base+'/__serein/settings',{headers:auth})).status,200);
     assert.ok(!(await (await fetch(base,{headers:auth})).text()).includes(replacement));
     writeFileSync(join(dir,'auth.json'),record('password-two'));
+    assert.equal((await fetch(base,{headers:session})).status,401);
     assert.equal((await fetch(base,{headers:auth})).status,401);
     assert.equal((await fetch(base,{headers:{Authorization:basic('password-two')}})).status,200);
   } finally {
