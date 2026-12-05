@@ -21,7 +21,7 @@ class Source(Payload):
 
 class New(Payload):
     kind: Literal['条目记忆','信息卡','长期资料']
-    title: str
+    title: str = ''
     content: str
     request_id: str
 
@@ -48,6 +48,8 @@ class Query(Payload):
 
 
 def new(settings, data):
+    if data.kind != store.ENTRY and not data.title.strip():
+        raise HTTPException(status_code=422, detail="请填写资料标题")
     i = store.create(settings.database,data.kind,data.title,data.content,data.request_id)
     return {k:v for k,v in store.read(settings.database,i).items() if k != 'content'}
 

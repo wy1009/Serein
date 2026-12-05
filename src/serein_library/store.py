@@ -72,10 +72,15 @@ def setup(path):
             db.execute('DROP TABLE companion_material')
             db.execute('ALTER TABLE companion_material_new RENAME TO companion_material')
         db.execute(VECTOR_TRIGGER)
+        db.execute("""CREATE TRIGGER IF NOT EXISTS companion_skip_entry_vector
+            BEFORE INSERT ON companion_search_vector WHEN NEW.id GLOB 'entry-*'
+            BEGIN SELECT RAISE(IGNORE); END""")
+        db.execute("DELETE FROM companion_search_vector WHERE id GLOB 'entry-*'")
 
 
 def validate(kind, title, content):
-    if kind not in MATERIAL_KINDS or not title.strip() or len(title) > 240 or '\n' in title or '\r' in title:
+    if kind not in MATERIAL_KINDS or (kind != ENTRY and
+            (not title.strip() or len(title) > 240 or '\n' in title or '\r' in title)):
         raise ValueError("请选择资料类型，并填写不超过 240 字的单行标题")
     if not content.strip():
         raise ValueError("资料正文不能为空")
@@ -83,9 +88,12 @@ def validate(kind, title, content):
 
 def catalog(path, *, include_entries=False):
     with connect(path) as db:
-        return [dict(r) for r in db.execute(
-            '''SELECT id,kind,title,revision FROM companion_material
-               WHERE ? OR kind!=? ORDER BY kind,title,id''', (include_entries, ENTRY))]
+        rows = db.execute("""SELECT id, kind, CASE WHEN kind=:entry THEN '' ELSE title END AS title, revision,
+            CASE WHEN kind=:entry THEN substr(ltrim(content),1,120) END AS preview
+            FROM companion_material WHERE :include OR kind!=:entry
+            ORDER BY kind, CASE WHEN kind=:entry THEN rowid END,title,id""",
+            {'entry': ENTRY, 'include': include_entries})
+        return [{key: row[key] for key in row.keys() if row[key] is not None} for row in rows]
 
 
 def entry_memories(path):
@@ -102,12 +110,11 @@ def import_entry_memories(path, entries):
             if not text.strip():
                 continue
             key = 'polaris-entry:' + hashlib.sha256(f'{index}:{text}'.encode()).hexdigest()
-            title = text.strip().splitlines()[0][:240]
             db.execute("""INSERT INTO companion_material(id,kind,title,content,revision,create_key,source_id)
                 SELECT ?,?,?,?,1,?,? WHERE NOT EXISTS (
                     SELECT 1 FROM companion_removed_import WHERE source_id=?)
                 ON CONFLICT(source_id) DO NOTHING""",
-                ('entry-' + uuid.uuid4().hex[:16], ENTRY, title, text, key, key, key))
+                ('entry-' + uuid.uuid4().hex[:16], ENTRY, '', text, key, key, key))
 
 
 def read(path, identifier):
@@ -119,6 +126,8 @@ def read(path, identifier):
         if row is None:
             raise SourceUnavailable("资料 ID 不存在，请重新查看目录")
         result = dict(row)
+        if result['kind'] == ENTRY:
+            result['title'] = ''
         if result['kind'] != '长期资料':
             result.pop('summary')
         if result['imported_summary'] is None:
@@ -133,7 +142,8 @@ def read(path, identifier):
 
 def create(path, kind, title, content, key=None, *, source_id=None, summary=None):
     validate(kind, title, content)
-    initial_fields = (kind, title, content)
+    stored_title = '' if kind == ENTRY else title
+    initial_fields = (kind, stored_title, content)
     if summary is not None:
         if kind != '长期资料':
             raise ValueError('只有长期资料可以填写摘要')
@@ -149,13 +159,15 @@ def create(path, kind, title, content, key=None, *, source_id=None, summary=None
             raise RemovedImport('这份迁入资料已删除')
         prior = db.execute('SELECT id,initial_hash FROM companion_material WHERE create_key=?', (key,)).fetchone()
         if prior and prior['initial_hash'] != initial:
-            raise ValueError("这个请求标识已经用于另一份内容")
+            # Accept an exact retry of a titled entry created by the previous version.
+            if kind != ENTRY or prior['initial_hash'] != hashlib.sha256(repr((kind,title,content)).encode()).hexdigest():
+                raise ValueError("这个请求标识已经用于另一份内容")
         if prior:
             identifier = prior['id']
         else:
             identifier = {'信息卡': 'card-', '长期资料': 'ref-', ENTRY: 'entry-'}[kind] + uuid.uuid4().hex[:16]
             db.execute('INSERT INTO companion_material VALUES (?,?,?,?,1,?,?,?)',
-                       (identifier, kind, title, content, key, initial, source_id))
+                       (identifier, kind, stored_title, content, key, initial, source_id))
             if summary is not None:
                 db.execute('INSERT INTO companion_material_summary VALUES (?,?)',(identifier,summary))
     return identifier
@@ -174,6 +186,8 @@ def _current(db, identifier):
 def _publish(db, row, title, content, summary):
     """Archive the outgoing state and publish the next one in the same write transaction."""
     identifier, revision = row['id'], row['revision']
+    if row['kind'] == ENTRY:
+        title = row['title']  # Keep legacy metadata when editing or restoring the body.
     if (title, content, summary) != (row['title'], row['content'], row['summary']):
         db.execute("""INSERT INTO companion_material_history(id,revision,title,content,summary)
             VALUES (?,?,?,?,?)""", (identifier, revision, row['title'], row['content'], row['summary']))
@@ -186,7 +200,7 @@ def _publish(db, row, title, content, summary):
         db.execute('UPDATE companion_material SET title=?,content=?,revision=? WHERE id=?',
                    (title, content, revision, identifier))
         db.execute('DELETE FROM companion_search_vector WHERE id=?', (identifier,))
-    return {'id': identifier, 'kind': row['kind'], 'title': title, 'revision': revision}
+    return {'id': identifier, 'kind': row['kind'], 'title': '' if row['kind']==ENTRY else title, 'revision': revision}
 
 
 def _snapshot(db, identifier, revision):
@@ -209,7 +223,7 @@ def history(path, identifier, selected=None):
 
     changes = []
     if old is not None:
-        for key in ('title', 'summary', 'content'):
+        for key in (('content',) if current['kind']==ENTRY else ('title', 'summary', 'content')):
             if old[key] == current[key]:
                 continue
             before = old[key].splitlines(keepends=True)
@@ -218,7 +232,7 @@ def history(path, identifier, selected=None):
                 if op != 'equal':
                     changes.append({'field': key, 'old_line': a+1, 'new_line': c+1,
                                     'before': ''.join(before[a:b]), 'after': ''.join(after[c:d])})
-    return {'current_revision': current['revision'], 'current_title': current['title'], 'versions': versions,
+    return {'current_revision': current['revision'], 'current_title': '' if current['kind']==ENTRY else current['title'], 'versions': versions,
             'selected_revision': selected, 'changes': changes}
 
 
@@ -261,7 +275,7 @@ def delete(path, identifier, revision):
         if row is None:
             return {'id': identifier, 'deleted': False}
         if row['revision'] != revision:
-            raise RevisionConflict('这份资料已更新。请重新点开标题，核对最新内容后再删除。')
+            raise RevisionConflict('这份资料已更新。请重新打开资料，核对最新内容后再删除。')
         if row['source_id']:
             db.execute('INSERT INTO companion_removed_import VALUES (?)', (row['source_id'],))
         for table in ('companion_material_source', 'companion_material_origin', 'companion_material_summary',
@@ -324,7 +338,7 @@ def sources(db, kinds):
     if set(kinds) & set(MATERIAL_KINDS):
         for row in db.execute('SELECT id,kind,title,content,revision FROM companion_material ORDER BY id'):
             if row['kind'] in kinds:
-                yield (row['id'], row['kind'], row['title'], row['content'], str(row['revision']))
+                yield (row['id'], row['kind'], '' if row['kind']==ENTRY else row['title'], row['content'], str(row['revision']))
     if '原文' in kinds:
         for row in original_rows(db):
             doc = original_document(row)

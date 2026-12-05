@@ -29,23 +29,63 @@ class Materials(unittest.TestCase):
         legacy = {'entries': ['喜欢茶', '  ', '周五有课']}
         self.assertTrue(client.post('entry-memories/import', json=legacy).json()['imported'])
         rows = client.get('materials').json()['items']
-        old = next(r for r in rows if r['title'] == '喜欢茶')
+        old = next(r for r in rows if r['preview'] == '喜欢茶')
         normal = store.create(self.db, '信息卡', '可检索资料', '普通正文')
-        saved = client.post('materials', json={'kind':'条目记忆', 'title':'偏好',
+        saved = client.post('materials', json={'kind':'条目记忆',
                             'content':'喜欢的颜色是蓝色', 'request_id':'new-entry'}).json()
         url = 'materials/' + saved['id']
         self.assertEqual(client.get('entry-memories').json()['items'], ['喜欢茶', '周五有课', '喜欢的颜色是蓝色'])
         self.assertEqual(client.patch('materials/' + old['id'], json={'expected_revision':1, 'content':'喜欢水'}).status_code, 200)
         self.assertEqual(client.request('DELETE', url, json={'expected_revision':1}).status_code, 200)
-        removed = next(r for r in rows if r['title'] == '周五有课')
+        removed = next(r for r in rows if r['preview'] == '周五有课')
         client.request('DELETE', 'materials/' + removed['id'], json={'expected_revision':1}).raise_for_status()
         client.post('entry-memories/import', json=legacy).raise_for_status()
         self.assertEqual(client.get('entry-memories').json(), {'items':['喜欢水']})
         self.assertEqual([r['id'] for r in store.catalog(self.db)], [normal])
         self.assertEqual(client.get('materials/' + old['id'] + '/history').json()['current_revision'], 2)
+        self.assertEqual(saved['title'], '')
+        for kind in store.CATEGORIES:
+            self.assertEqual(client.post('materials', json={'kind': kind, 'content': '资料', 'request_id': kind}).status_code, 422)
+        with patch.object(search, 'models') as models:
+            found = client.post('search', json={'query': '喜欢水', 'kind': store.ENTRY}).json()
+            self.assertEqual(found['warnings'], [])
+            self.assertEqual([r['id'] for r in found['items']], [old['id']])
+            self.assertEqual(found['items'][0]['matched_by'], ['keyword'])
+            models.assert_not_called()
         with patch.object(search, 'models', side_effect=ValueError('offline')):
-            self.assertIn(old['id'], [r['id'] for r in client.post('search', json={'query':'喜欢水','kind':'条目记忆'}).json()['items']])
             self.assertNotIn(old['id'], search.recall(self.settings, '喜欢水')['context'])
+
+    def test_entries_skip_models_in_mixed_search_and_clean_legacy_vectors(self):
+        from unittest.mock import Mock
+        entry = store.create(self.db, store.ENTRY, '', '共同词 常驻正文')
+        card = store.create(self.db, '信息卡', '卡片', '共同词 信息卡正文')
+        with store.connect(self.db, write=True) as db:
+            db.execute('DROP TRIGGER companion_skip_entry_vector')
+            db.execute('INSERT INTO companion_search_vector VALUES (?,1,?,0,?)', (entry, 'p', b'old'))
+            db.execute('UPDATE companion_material SET title=? WHERE id=?', ('旧标题', entry))
+        store.setup(self.db)
+        embed = Mock(dimension=1)
+        embed.documents.return_value = [[1.0]]
+        embed.query.return_value = {'embedding': [1.0]}
+        rerank = Mock(side_effect=lambda q, docs: {d['ref']: 0.9 for d in docs})
+        with patch.object(search, 'models', return_value=('p', embed, rerank)):
+            result = search.search(self.settings, '共同词', kinds=store.MATERIAL_KINDS)
+            hits = {item['id']: item for item in result['items']}
+            self.assertEqual(result['warnings'], [])
+            self.assertEqual(hits[entry]['matched_by'], ['keyword'])
+            self.assertIsNone(hits[entry]['relevance'])
+            self.assertIn('semantic', hits[card]['matched_by'])
+            embed.documents.assert_called_once_with(['卡片\n共同词 信息卡正文'])
+            self.assertEqual({doc['ref'][0] for doc in rerank.call_args.args[1]}, {card})
+            self.assertNotIn(entry, {r['id'] for r in search.search(self.settings, '其他话题', kinds=store.MATERIAL_KINDS)['items']})
+        with store.connect(self.db, write=True) as db:
+            db.execute('INSERT INTO companion_search_vector VALUES (?,1,?,0,?)', (entry, 'p', b'late'))
+            self.assertEqual(list(row[0] for row in db.execute('SELECT id FROM companion_search_vector')), [card])
+        self.assertEqual(store.read(self.db, entry)['title'], '')
+        self.assertEqual(store.update(self.db, entry, 1, content='改过的正文')['revision'], 2)
+        self.assertEqual([d['field'] for d in store.history(self.db, entry)['changes']], ['content'])
+        self.assertEqual(store.restore(self.db, entry, 1, 2)['revision'], 3)
+        self.assertEqual(store.entry_memories(self.db), ['共同词 常驻正文'])
 
     def test_upgrades_existing_check_constraint_and_keeps_material_revisions(self):
         import sqlite3

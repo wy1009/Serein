@@ -42,7 +42,7 @@ def fill(path, profile, embed, corpus, batch_size=8):
             have = {tuple(r) for r in db.execute(
                 'SELECT id,stamp,part FROM companion_search_vector WHERE profile=?', (profile,))}
         missing = [{'key':key, 'input': title + '\n' + body}
-                   for key, (_, title, body) in corpus.items() if key not in have]
+                   for key, (kind, title, body) in corpus.items() if kind != ENTRY and key not in have]
         for batch, vectors in request_batches(embed, missing, batch_size=batch_size, concurrency=2):
             with connect(path, write=True) as db:
                 db.executemany('INSERT OR IGNORE INTO companion_search_vector VALUES (?,?,?,?,?)',
@@ -125,34 +125,37 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
     query_vec = None
     vectors = []
     rerank = None
-    try:
-        profile, embed, rerank = models(settings)
+    semantic_corpus = {key: row for key, row in corpus.items() if row[0] != ENTRY}
+    if semantic_corpus:
         try:
-            fill(path,profile,embed,corpus)
-        except (OSError, ValueError) as exc:
-            log.warning("Serein library indexing incomplete (%s)",type(exc).__name__)
-            warnings.append('部分新内容尚未完成向量索引')
-        query_vec = embed.query(query)['embedding']
-        with connect(path) as db:
-            sql = 'SELECT id,stamp,part,embedding FROM companion_search_vector WHERE profile=?'
-            args = [profile]
-            if set(kinds) <= set(MATERIAL_KINDS):
-                sql += ' AND id IN (SELECT id FROM companion_material)'
-            vectors = [((r[0],r[1],r[2]),r[3]) for r in db.execute(sql,args)]
-    except Exception as exc:
-        log.warning("Serein library embedding unavailable (%s)",type(exc).__name__)
-        warnings.append('向量检索未完成')
+            profile, embed, rerank = models(settings)
+            try:
+                fill(path,profile,embed,semantic_corpus)
+            except (OSError, ValueError) as exc:
+                log.warning("Serein library indexing incomplete (%s)",type(exc).__name__)
+                warnings.append('部分新内容尚未完成向量索引')
+            query_vec = embed.query(query)['embedding']
+            with connect(path) as db:
+                sql = "SELECT id,stamp,part,embedding FROM companion_search_vector WHERE profile=? AND id NOT GLOB 'entry-*'"
+                args = [profile]
+                if set(kinds) <= set(MATERIAL_KINDS):
+                    sql += ' AND id IN (SELECT id FROM companion_material)'
+                vectors = [((r[0],r[1],r[2]),r[3]) for r in db.execute(sql,args)]
+        except Exception as exc:
+            log.warning("Serein library embedding unavailable (%s)",type(exc).__name__)
+            warnings.append('向量检索未完成')
     lexical, semantic = ranks(query,corpus,vectors,query_vec)
     pool = candidates(corpus,lexical,semantic,limit)
     scores = {}
-    if pool and rerank:
+    to_rerank = [key for key in pool if key in semantic_corpus]
+    if to_rerank and rerank:
         try:
             # Multi-topic information cards can match a single passage closely.
             # Score every candidate passage, plus one full-card input when it fits.
             # Serein's reranker keeps the best score for each ref.
             seen_cards = set()
             documents = []
-            for k in pool:
+            for k in to_rerank:
                 kind,title,body = corpus[k]
                 documents.append({'ref':k,'title':title,'body':body})
                 if kind == '信息卡' and k[0] not in seen_cards:
@@ -164,7 +167,7 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
                     if full != body and len(full) <= 3000:
                         documents.append({'ref':k,'title':title,'body':full})
             scores = rerank(query,documents)
-            if set(scores) != set(pool):
+            if set(scores) != set(to_rerank):
                 raise ValueError('Incomplete rerank response')
         except Exception as exc:
             log.warning("Serein library rerank unavailable (%s)",type(exc).__name__)
@@ -177,7 +180,7 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
     if not automatic and len(kinds)>1 and scores:
         leaders = {}
         for k in order:
-            if scores[k] >= STRONG_RELEVANCE:
+            if scores.get(k, 0) >= STRONG_RELEVANCE:
                 leaders.setdefault(corpus[k][0], k)
         head = set(leaders.values())
         order = list(leaders.values()) + [k for k in order if k not in head]
@@ -190,7 +193,7 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
         if k not in current or current[k] != corpus[k] or identifier in seen:
             continue
         kind,title,body = current[k]
-        if automatic and (not scores or scores[k] < STRONG_RELEVANCE):
+        if automatic and scores.get(k, 0) < STRONG_RELEVANCE:
             continue
         item = {'id':identifier,'kind':kind,'title':title,'passage':body,'part':n+1,
                 'matched_by':pool[k]['via'],'relevance':scores.get(k)}
