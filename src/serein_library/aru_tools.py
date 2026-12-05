@@ -117,6 +117,8 @@ def open_source(path, identifier, *, page=None, query=None):
                 doc['editHint'] = '要更新这份资料，请仅传 id 读回全文和更新标识。'
             return doc
     if revision is not None:
+        if doc['kind'] == store.ENTRY:
+            return doc
         handle_field = 'cardId' if doc['kind'] == '信息卡' else 'reference'
         doc[handle_field] = f"{doc['id']}@{revision}"
     return doc

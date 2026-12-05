@@ -19,6 +19,48 @@ class Materials(unittest.TestCase):
         store.setup(self.db)
         self.settings = SimpleNamespace(database=self.db)
 
+    def test_entry_memories_use_live_bodies_and_legacy_import_does_not_undo_edits(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from serein_library.api import routes
+        app = FastAPI()
+        app.include_router(routes(self.settings, []))
+        client = TestClient(app, base_url='http://testserver/v1/library/')
+        legacy = {'entries': ['喜欢茶', '  ', '周五有课']}
+        self.assertTrue(client.post('entry-memories/import', json=legacy).json()['imported'])
+        rows = client.get('materials').json()['items']
+        old = next(r for r in rows if r['title'] == '喜欢茶')
+        normal = store.create(self.db, '信息卡', '可检索资料', '普通正文')
+        saved = client.post('materials', json={'kind':'条目记忆', 'title':'偏好',
+                            'content':'喜欢的颜色是蓝色', 'request_id':'new-entry'}).json()
+        url = 'materials/' + saved['id']
+        self.assertEqual(client.get('entry-memories').json()['items'], ['喜欢茶', '周五有课', '喜欢的颜色是蓝色'])
+        self.assertEqual(client.patch('materials/' + old['id'], json={'expected_revision':1, 'content':'喜欢水'}).status_code, 200)
+        self.assertEqual(client.request('DELETE', url, json={'expected_revision':1}).status_code, 200)
+        removed = next(r for r in rows if r['title'] == '周五有课')
+        client.request('DELETE', 'materials/' + removed['id'], json={'expected_revision':1}).raise_for_status()
+        client.post('entry-memories/import', json=legacy).raise_for_status()
+        self.assertEqual(client.get('entry-memories').json(), {'items':['喜欢水']})
+        self.assertEqual([r['id'] for r in store.catalog(self.db)], [normal])
+        self.assertEqual(client.get('materials/' + old['id'] + '/history').json()['current_revision'], 2)
+        with patch.object(search, 'models', side_effect=ValueError('offline')):
+            self.assertIn(old['id'], [r['id'] for r in client.post('search', json={'query':'喜欢水','kind':'条目记忆'}).json()['items']])
+            self.assertNotIn(old['id'], search.recall(self.settings, '喜欢水')['context'])
+
+    def test_upgrades_existing_check_constraint_and_keeps_material_revisions(self):
+        import sqlite3
+        dbfile = Path(self.folder.name) / 'existing.db'
+        with sqlite3.connect(dbfile) as db:
+            db.executescript(store.SCHEMA.replace("'条目记忆','信息卡'", "'信息卡'") + store.VECTOR_TRIGGER)
+            db.execute("INSERT INTO companion_material VALUES ('ref-1','长期资料','原题','原文',3,'key','hash','source')")
+            db.execute("INSERT INTO companion_material_history(id,revision,title,content,summary) VALUES ('ref-1',2,'旧题','旧文','')")
+        store.setup(dbfile)
+        store.setup(dbfile)
+        self.assertEqual(store.read(dbfile, 'ref-1')['revision'], 3)
+        self.assertEqual(store.history(dbfile, 'ref-1')['selected_revision'], 2)
+        store.create(dbfile, store.ENTRY, '周末', '周六有空')
+        self.assertEqual(store.entry_memories(dbfile), ['周六有空'])
+
     def test_mcp_read_update_and_conflicting_revision(self):
         from mcp.server.fastmcp import FastMCP
         from serein_library.api import register
