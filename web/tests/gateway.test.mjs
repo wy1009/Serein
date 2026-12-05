@@ -121,6 +121,10 @@ test('gateway separates web auth from API auth, saves settings and streams respo
     assert.equal((await open()).status, 401);
     assert.equal((await fetch(base + '/__serein/settings', {headers:session})).status, 200);
     assert.equal((await fetch(base + '/v1/models', {headers:session})).status, 401);
+    const dashboard = await fetch(base, {headers: session});
+    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.headers.get('content-security-policy'), "frame-ancestors 'self' polaris://app");
+    assert.equal(dashboard.headers.get('cache-control'), 'private, no-store');
     const copyPassword = headers => fetch(base + '/__serein/gateway-password/copy', {
       method:'POST', headers:{Origin:base, 'Content-Type':'application/json', ...headers}, body:'{}',
     });
@@ -131,6 +135,7 @@ test('gateway separates web auth from API auth, saves settings and streams respo
     assert.equal(copied.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await copied.json(), {password:'password-one'});
     const page=await fetch(base,{headers:auth});assert.equal(page.status,200);
+    assert.equal(page.headers.get('content-security-policy'), null);
     assert.ok(!(await page.text()).includes('synthetic-api-key'));
     const settings=await fetch(base+'/__serein/settings',{headers:auth});assert.equal(settings.status,200);
     const saved=await fetch(base+'/__serein/settings',{method:'PATCH',headers:{...auth,'Content-Type':'application/json',Origin:base},body:'{"identity":{"user_name":"Example"}}'});
