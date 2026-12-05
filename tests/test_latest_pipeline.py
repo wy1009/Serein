@@ -610,11 +610,11 @@ def test_writer_body_uses_1000_guidance_with_1500_tolerance():
 def test_public_writer_materializes_source_grounded_rules_with_configured_names():
     with latest.identity_scope({'ai_name': 'Atlas', 'user_name': 'Lin'}):
         rules = latest.materialize_agent_rules('event_writer')
-    assert '我是 Atlas，Lin是她' in rules
-    assert '纠正后直接写最终结论' in rules
+    assert '我是 Atlas。' in rules and '称与我对话的本人为「Lin」' in rules
+    assert '按仍有效的绑定原文写清更正后的结论' in rules
     assert '不按相隔多久机械补时间' in rules
     assert '不能提供当前的新行动、感受或结果' in rules
-    assert '不能把我的解释算成她的看法' in rules
+    assert '不能把我的解释算成Lin的看法' in rules
     assert '不能只用最新一段覆盖旧经历' in rules
     assert 'Haven' not in rules and '小雨' not in rules
 
@@ -769,11 +769,13 @@ def test_daytime_routing_does_not_create_events_or_consume_originals(settings,mo
 
 def test_identity_rendering_never_rewrites_source_words(settings):
     names={'user_name':'Nori','ai_name':'Atlas'};save_settings(settings.database,{'identity':names})
-    original='Literal User and AI are words in the original.'
+    original='我给她起名叫「回声」。Literal User and AI are words in the original.'
     with latest.identity_scope(names):
         prompt=latest.build_event_writer_prompt('2025-01-01','',[{'id':1,'role':'user','content':original}])
     assert original in prompt and 'Nori' in prompt and 'Atlas' in prompt and '{ai_name}' not in prompt
-    assert '我是 Atlas，Nori是她' in prompt
+    assert '称与我对话的本人为「Nori」' in prompt
+    block = json.loads(prompt.split('<event_reading_block_json>')[1].split('</event_reading_block_json>')[0])
+    assert (block[0]['speaker'], block[0]['text']) == ('Nori', original)
 
 
 def test_configured_names_are_literal_values_not_recursive_templates(settings):
@@ -787,7 +789,7 @@ def test_configured_names_are_literal_values_not_recursive_templates(settings):
     # Freshly loaded Writer examples use the current saved instance names.
     save_settings(settings.database, {'identity':{'user_name':'NewReader','ai_name':'NewGuide'}})
     rules=p.rules('event_writer',settings.database)
-    assert '我是 NewGuide，NewReader是她' in rules
+    assert '我是 NewGuide。' in rules and '称与我对话的本人为「NewReader」' in rules
 
 
 @pytest.mark.parametrize('echo', ['none', 'receipts', 'indexed'])

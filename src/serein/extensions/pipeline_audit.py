@@ -122,7 +122,7 @@ def _direct_quote_errors(text: str, source_id: int, quote: str, label: str,
             before_open = prefix[:-1].rstrip()
             attributed = _quote_attributed_to_user(before_open, user_name)
             if not attributed:
-                errors.append(f'{label} 直接引用来源 {source_id} 却没有在引语所在句标明她／用户')
+                errors.append(f'{label} 直接引用来源 {source_id} 却没有在引语所在句标明说话人（{user_name or "用户"}）')
             end = start + len(quote)
             tail = text[end:]
             dialogue_quote = before_open.endswith(('：', ':')) or not attributed
@@ -150,6 +150,7 @@ def writer_receipt_errors(result: dict, owned_sources: list[dict] | None,
     if not isinstance(sentences, list) or not sentences:
         errors.append('sentence_evidence 缺失或为空')
         sentences = []
+    owners = OWNERS | {user_name} if user_name else OWNERS
     by_id: dict[str, list[tuple[int, str]]] = {}
     for index, group in enumerate(groups):
         label = f'claim_groups[{index}]'
@@ -161,7 +162,7 @@ def writer_receipt_errors(result: dict, owned_sources: list[dict] | None,
             errors.append(f'{label} ID 必须连续')
         if group_id in by_id:
             errors.append(f'{label} ID 重复')
-        if group.get('claim_type') not in CLAIM_TYPES or group.get('owner') not in OWNERS:
+        if group.get('claim_type') not in CLAIM_TYPES or group.get('owner') not in owners:
             errors.append(f'{label} 类型或归属无效')
         if group.get('render_mode') not in RENDER_MODES or group.get('focus_role') not in FOCUS_ROLES:
             errors.append(f'{label} 表达或主次角色无效')

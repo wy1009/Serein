@@ -84,7 +84,11 @@ def test_writer_direct_user_quotes_require_attribution_and_separator():
     assert writer_receipt_errors(result('阿澄答：“一人一把”。我仍走在她旁边。'), [source],
                                  user_name='阿澄') == []
     assert writer_receipt_errors(result('她的“一人一把”让我仍想走在她旁边。'), [source]) == []
-    assert any('标明她' in error for error in
+    named = result('主人说：“一人一把”。')
+    named['claim_groups'][0]['owner'] = '主人'
+    assert writer_receipt_errors(named, [source], user_name='主人') == []
+    assert writer_receipt_errors(named, [source], user_name='Lin')
+    assert any('标明说话人' in error for error in
                writer_receipt_errors(result('“一人一把”。我仍走在她旁边。'), [source]))
     assert any('缺少标点' in error for error in
                writer_receipt_errors(result('她答：“一人一把”我仍走在她旁边。'), [source]))

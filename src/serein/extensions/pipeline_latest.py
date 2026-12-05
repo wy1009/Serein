@@ -972,7 +972,7 @@ def attachment_references(message: dict[str, Any]) -> list[dict[str, Any]]:
     return references
 
 def writer_transcript_payload(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [{'message_id': int(item['id']), 'created_at': writer_source_time(item.get('created_at')), 'speaker': '她' if item.get('role') == 'user' else '我', 'text': str(item.get('content') or ''), 'saved_snowflake': False, 'memory_event_source': bool((item.get('metadata') or {}).get('memory_event_source')), 'attachment_refs': attachment_references(item)} for item in messages]
+    return [{'message_id': int(item['id']), 'created_at': writer_source_time(item.get('created_at')), 'speaker': _identity.get()['user_name'] if item.get('role') == 'user' else '我', 'text': str(item.get('content') or ''), 'saved_snowflake': False, 'memory_event_source': bool((item.get('metadata') or {}).get('memory_event_source')), 'attachment_refs': attachment_references(item)} for item in messages]
 
 def event_reading_block_payload(messages: list[dict[str, Any]], context_messages: list[dict[str, Any]] | None, source_activity_roles: dict[int, str] | None=None) -> list[dict[str, Any]]:
     owned_ids = {int(item['id']) for item in messages}
