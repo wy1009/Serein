@@ -384,3 +384,32 @@ def test_shadow_reader_and_writer_follow_feature_refresh(tmp_path):
         save_settings(settings.database, {'features':{'window_shadows':True}})
         assert {t.name for t in await server.list_tools()} == {'window_shadow_write','window_shadow_read'}
     asyncio.run(exercise())
+
+
+def test_cached_mcp_event_readers_require_owner_direct_attestation(tmp_path, monkeypatch):
+    monkeypatch.setenv('SEREIN_COMPANION_LIBRARY', '1')
+    settings = Settings(tmp_path/'audience.db', writable=True)
+    with Store(settings.database) as db:
+        db.create('sample', 'event', 'Synthetic title', 'Synthetic private body')
+    @asynccontextmanager
+    async def lifecycle(app):
+        yield
+    monkeypatch.setattr('serein.lifecycle.lifespan', lifecycle)
+    headers = {'Authorization':'Bearer test','Accept':'application/json, text/event-stream'}
+    with TestClient(create_app(settings, token='test', live=True), headers=headers) as client:
+        assert client.put('/v1/library/privacy/event:sample', json={'private':True}).is_success
+        def call(tool, args, **headers):
+            return client.post('/serein/mcp', headers=headers, json={'jsonrpc':'2.0','id':1,
+                'method':'tools/call', 'params':{'name':tool,'arguments':args}}).json()
+        for name, args in [('openMemorySource', {'id':'event:sample'}), ('read_memory', {'identifier':'event:sample'})]:
+            result = call(name, args)
+            assert 'Synthetic private body' not in str(result)
+            assert result.get('error') or result['result']['isError']
+        owner = {'X-Serein-Audience':'owner-direct'}
+        result = call('openMemorySource', {'id':'event:sample'}, **owner)['result']
+        assert not result['isError'] and 'Synthetic private body' in str(result)
+        monkeypatch.setattr('serein.api.oauth.OAuthStore.valid_access_token',
+                            lambda self, token, resource: token == 'fixture-oauth')
+        ordinary = call('openMemorySource', {'id':'event:sample'}, Authorization='Bearer fixture-oauth', **owner)
+        assert 'Synthetic private body' not in str(ordinary)
+        assert ordinary.get('error') or ordinary['result']['isError']

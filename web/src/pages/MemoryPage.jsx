@@ -1,3 +1,4 @@
+import { MemoryPrivacyButton } from "../components/MemoryPrivacyButton.jsx";
 import { EventMailboxSelect } from "../components/EventMailboxSelect.jsx";
 import { identityName, instanceSettings } from "../storage/instanceStore.js";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -268,6 +269,7 @@ function FactEventDetail({ item, onClose, onRevised, onStatusChanged, onDeleted,
               </>
             ) : (
               <>
+                {item.item_type==='event' && <MemoryPrivacyButton key={item.item_id} id={'event:' + item.item_id}/>}
                 {item.item_type==='event'&&<button type="button" aria-pressed={favorite} disabled={!favoriteReady} onClick={toggleFavorite}><Heart size={14} weight={favorite?'fill':'light'}/>{favorite?'已收藏':'收藏'}</button>}
                 <button type="button" onClick={() => setEditing(true)} disabled={state === "saving"}>
                   <PencilSimple size={14} weight="light" aria-hidden="true" />编辑正文

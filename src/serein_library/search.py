@@ -27,10 +27,13 @@ def models(settings):
     return profile, embed, RerankerClient(**cfg.reranker)
 
 
-def chunks(path, kinds):
+def chunks(path, kinds, *, shared=False):
     with connect(path) as db:
+        from .privacy import hidden_ids
+        db.execute('BEGIN')
+        hidden = hidden_ids(db) if shared else set()
         return {(ident, stamp, n): (kind, title, part)
-                for ident, kind, title, body, stamp in sources(db, kinds)
+                for ident, kind, title, body, stamp in sources(db, kinds) if ident not in hidden
                 for n, part in enumerate(passages(body)) if part.strip()}
 
 
@@ -113,12 +116,12 @@ def candidates(corpus, lexical, semantic, limit):
     return results
 
 
-def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
+def search(settings, query, *, kinds=KINDS, limit=10, automatic=False, shared=False):
     if not query.strip() or not 1 <= limit <= 30 or not kinds or set(kinds)-set((*KINDS, ENTRY)):
         raise ValueError("请提供搜索词、有效类型和 1 到 30 之间的条数")
     query = query.strip()
     path = settings.database
-    corpus = chunks(path, kinds)
+    corpus = chunks(path, kinds, shared=shared)
     if not corpus:
         return {'items':[], 'warnings':[]}
     warnings = []
@@ -187,7 +190,7 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
     items = []
     seen = set()
     # Validate live identity and revision after network calls. Never send withdrawn content.
-    current = chunks(path,kinds)
+    current = chunks(path,kinds, shared=shared)
     for k in order:
         identifier, stamp, n = k
         if k not in current or current[k] != corpus[k] or identifier in seen:
@@ -214,9 +217,9 @@ def search(settings, query, *, kinds=KINDS, limit=10, automatic=False):
     return {'items':items,'warnings':warnings}
 
 
-def recall(settings, query):
-    hits = search(settings,query,kinds=CATEGORIES,limit=2,automatic=True)
-    directory = catalog(settings.database)
+def recall(settings, query, *, shared=False):
+    hits = search(settings,query,kinds=CATEGORIES,limit=2,automatic=True,shared=shared)
+    directory = catalog(settings.database, shared=shared)
     current = {d['id']: d['revision'] for d in directory}
     items = [r for r in hits['items'] if current.get(r['id']) == r['revision']]
     lines = ['[Serein 资料目录]', '要读这份目录里某条资料的全文，直接调用 serein_openMemorySource，把该行的 id 原样传给参数 id。若找不到工具，用 listMCPTools(server="serein") 查 Serein 目录，按返回的 call_as 调用。更新时沿用返回的 cardId 或 reference。']

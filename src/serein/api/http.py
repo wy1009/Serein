@@ -120,6 +120,9 @@ def create_app(settings, *, token: str, live: bool=False, token_file: Path | Non
             if not origin_ok:
                 await JSONResponse({'detail':'Invalid origin'}, status_code=403)(scope, receive, send)
                 return
+            if not static_ok:
+                # An OAuth grant permits tool access; it does not attest the identity of a chat participant.
+                scope = {**scope, 'headers': [(k, v) for k, v in scope['headers'] if k.lower() != b'x-serein-audience']}
             await mcp_transport({**scope, 'path':'/mcp', 'raw_path':b'/mcp'}, receive, send)
 
     # Both public addresses share one transport and application lifecycle.
@@ -252,8 +255,8 @@ def create_app(settings, *, token: str, live: bool=False, token_file: Path | Non
         return services.materials(identifier, offset=offset, limit=limit, with_evidence=with_evidence)
 
     @app.post('/v1/recall', dependencies=auth)
-    def recall(request: RecallRequest):
-        return services.recall(**request.model_dump())
+    def recall(request: RecallRequest, x_serein_audience: str = Header(default='')):
+        return services.recall(**request.model_dump(), shared_audience=x_serein_audience != 'owner-direct')
 
     @app.post('/v1/arcs/search', dependencies=auth)
     def find_arc(request: ArcSearch):

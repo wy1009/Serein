@@ -56,7 +56,12 @@ class Services:
         with Search(self._settings.database, self._settings.index) as search:
             return search.search(query, **options)
 
-    def recall(self, query, *, threshold_override=None, manual_fallback=False, **options):
+    def recall(self, query, *, threshold_override=None, manual_fallback=False, shared_audience=False, **options):
+        if shared_audience:
+            from serein_library.privacy import has_private, excluded_events
+            excluded = excluded_events(self._settings.database)
+            if excluded:
+                options['exclude_ids'] = (*options.get('exclude_ids', ()), *excluded)
         from .configured_models import effective_settings
         from dataclasses import replace
         settings = effective_settings(self._settings)
@@ -72,6 +77,12 @@ class Services:
         if manual_fallback:
             from .recall.manual import fallback_lookup
             result = fallback_lookup(engine, query, result, options)
+        if shared_audience and (excluded or has_private(settings.database)):
+            from serein_library.api import visible_events
+            # Privacy can change during a remote rerank. Check again against the
+            # current DB before returning even titles, evidence or cached menus.
+            safe = visible_events(settings, result['selected_refs'], options.get('body_char_limit', 1200))
+            result = {**safe, 'pools': {}, 'candidates': [], 'status': 'matched' if safe['cards'] else 'no_match'}
         from .core.preferences import Preferences, surface
         return {**surface(result, Preferences(settings.database).match(query)),
                 'direct_threshold':engine.policy.direct_threshold}

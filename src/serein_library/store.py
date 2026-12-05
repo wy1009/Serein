@@ -16,6 +16,7 @@ MATERIAL_TABLE = """CREATE TABLE IF NOT EXISTS companion_material(
  title TEXT NOT NULL, content TEXT NOT NULL, revision INTEGER NOT NULL,
  create_key TEXT UNIQUE, initial_hash TEXT, source_id TEXT UNIQUE);"""
 SCHEMA = MATERIAL_TABLE + """
+CREATE TABLE IF NOT EXISTS companion_private(id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS companion_material_summary(
  id TEXT PRIMARY KEY, summary TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS companion_material_origin(
@@ -86,20 +87,22 @@ def validate(kind, title, content):
         raise ValueError("资料正文不能为空")
 
 
-def catalog(path, *, include_entries=False):
+def catalog(path, *, include_entries=False, shared=False):
     with connect(path) as db:
         rows = db.execute("""SELECT id, kind, CASE WHEN kind=:entry THEN '' ELSE title END AS title, revision,
             CASE WHEN kind=:entry THEN substr(ltrim(content),1,120) END AS preview
-            FROM companion_material WHERE :include OR kind!=:entry
+            FROM companion_material WHERE (:include OR kind!=:entry)
+            AND (NOT :shared OR id NOT IN (SELECT id FROM companion_private))
             ORDER BY kind, CASE WHEN kind=:entry THEN rowid END,title,id""",
-            {'entry': ENTRY, 'include': include_entries})
+            {'entry': ENTRY, 'include': include_entries, 'shared': shared})
         return [{key: row[key] for key in row.keys() if row[key] is not None} for row in rows]
 
 
-def entry_memories(path):
+def entry_memories(path, *, shared=False):
     with connect(path) as db:
         return [r[0] for r in db.execute(
-            'SELECT content FROM companion_material WHERE kind=? ORDER BY rowid', (ENTRY,))]
+            '''SELECT content FROM companion_material WHERE kind=?
+               AND (NOT ? OR id NOT IN (SELECT id FROM companion_private)) ORDER BY rowid''', (ENTRY, shared))]
 
 
 def import_entry_memories(path, entries):
@@ -278,7 +281,7 @@ def delete(path, identifier, revision):
             raise RevisionConflict('这份资料已更新。请重新打开资料，核对最新内容后再删除。')
         if row['source_id']:
             db.execute('INSERT INTO companion_removed_import VALUES (?)', (row['source_id'],))
-        for table in ('companion_material_source', 'companion_material_origin', 'companion_material_summary',
+        for table in ('companion_private', 'companion_material_source', 'companion_material_origin', 'companion_material_summary',
                       'companion_search_vector', 'companion_material_history', 'companion_material'):
             db.execute(f'DELETE FROM {table} WHERE id=?', (identifier,))
         return {'id': identifier, 'deleted': True}

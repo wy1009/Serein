@@ -222,7 +222,7 @@ def test_gateway_and_hook_resolve_the_same_speaker_and_deliver_body(
                         headers={'Authorization': 'Bearer synthetic'})
     configure(client).raise_for_status()
     monkeypatch.setattr('serein.configured_models.memory_ready', lambda _: True)
-    monkeypatch.setattr('serein.application.Services.recall', lambda self, text, **options: engine.run(text, **options))
+    monkeypatch.setattr('serein.application.Recall', lambda settings: engine)
     model_inputs = []
 
     def host_model(messages):

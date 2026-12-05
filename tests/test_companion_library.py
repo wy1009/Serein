@@ -458,3 +458,109 @@ def test_fresh_service_initializes_enabled_library(tmp_path, monkeypatch):
 
 if __name__=='__main__':
     unittest.main()
+
+
+def test_private_records_and_their_evidence_are_scoped_before_search_and_on_direct_read(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from mcp.server.fastmcp import FastMCP
+    from serein.core.store import Store
+    from serein_library import api
+    import json
+    import pytest
+
+    path = tmp_path / 'audiences.db'
+    with Store(path) as native:
+        native.create('owner-event', 'event', '海边·私密', '海边的私密事件')
+        native.create('public-event', 'event', '海边·天气', '海边有风')
+        native.conn.executescript("""
+            CREATE TABLE raw_events(id INTEGER PRIMARY KEY,source,session_id,source_event_id,role,
+                text,event_hash,created_at,metadata_json);
+            CREATE TABLE aru_scope(session PRIMARY KEY, allowed);
+            CREATE TABLE aru_original(source,session,mid,role,text,stamp,seq);
+            INSERT INTO aru_scope VALUES('s',1);
+            INSERT INTO raw_events VALUES(1,'aru','s','m','user','海边的私密原文','h','2025-01-01T00:00:00Z','{}');
+            INSERT INTO aru_original VALUES('aru','s','m','user','海边的私密原文',1,1);
+        """)
+        native.bind('owner-event', native.add_source(json.dumps(['aru','s','m']), '海边的私密原文'))
+    from serein.config import Settings
+    settings = Settings(database=path, index=tmp_path/'index.db', writable=True)
+    app = FastAPI()
+    app.include_router(api.routes(settings, []))
+    client = TestClient(app, base_url='http://testserver/v1/library/')
+    server = FastMCP('test audiences')
+    api.register(server, settings)
+    def tool(name, **args):
+        return asyncio.run(server.call_tool(name, args))[1]
+
+    card, ref, entry = [store.create(path, kind, '海边·私密', '海边的私密' + kind) for kind in ('信息卡', '长期资料', store.ENTRY)]
+    public = store.create(path, '信息卡', '海边·散步', '海边散步')
+    public_entry = store.create(path, store.ENTRY, '', '海边有灯塔')
+    identifiers = ('event:owner-event', card, ref, entry)
+    def set_flag(identifier, value):
+        assert client.put('privacy/' + identifier, json={'private': value}).json()['private'] is value
+    for identifier in identifiers:
+        assert client.get('privacy/' + identifier).json() == {'private': False}
+        set_flag(identifier, True)
+    assert client.put('privacy/raw:1', json={'private': True}).status_code == 404
+    assert client.put('privacy/'+card, json={'private': 'false'}).status_code == 422
+    # An ordinary content edit cannot clear the independent visibility setting.
+    store.update(path, card, 1, content='海边的私密新版本')
+    assert client.get('privacy/'+card).json()['private']
+
+    owner_headers = {'X-Serein-Audience':'owner-direct'}
+    assert client.get('entry-memories', headers=owner_headers).json()['items'] == ['海边的私密条目记忆','海边有灯塔']
+    for headers in ({}, owner_headers):
+        assert client.get('shared/entry-memories', headers=headers).json()['items'] == ['海边有灯塔']
+    assert client.get('entry-memories').json()['items'] == ['海边有灯塔']
+    assert {d['id'] for d in tool('list_materials')['items']} == {public}
+    for ident in (*identifiers, card+'@1', 'raw:1', 'aru:s:m'):
+        assert client.post('shared/open', json={'id':ident}).status_code == 404
+        with pytest.raises(Exception):
+            tool('openMemorySource', id=ident)
+    with patch.object(api, 'owner_request', return_value=True):
+        assert tool('openMemorySource', id='event:owner-event')['evidence'][0]['content'] == '海边的私密原文'
+        assert tool('openMemorySource', id=card+'@1')['content'] == '海边的私密新版本'
+    assert client.post('shared/open', json={'id':card,'ownerDirect':True}).status_code == 422
+
+    class Embed:
+        dimension = 1
+        def documents(self, texts):
+            assert all('私密' not in text for text in texts)
+            return [[1.] for text in texts]
+        def query(self, text):
+            return {'embedding':[1.]}
+    ranked = []
+    def rerank(query, docs):
+        ranked.extend(d['body'] for d in docs)
+        return {d['ref']: .99 for d in docs}
+    with patch.object(search, 'models', return_value=('test', Embed(), rerank)):
+        from serein.recall.service import Recall
+        # A stale selector can still return a once-visible event and an old menu.
+        def select(engine, query, **opts):
+            assert 'event:owner-event' in opts['exclude_ids']
+            return {'selected_refs':['event:owner-event','event:public-event'], 'context':'私密目录'}
+        with patch.object(Recall, 'run', select):
+            events = client.post('shared/events', json={'query':'海边'}).json()
+            assert events['selected_refs'] == ['event:public-event']
+            assert '海边有风' in events['context'] and '私密' not in str(events)
+        for endpoint in ('shared/recall', 'shared/search'):
+            response = client.post(endpoint, json={'query':'海边'})
+            assert response.is_success and '私密' not in response.text
+            assert '海边' in response.text
+        assert ranked and all('私密' not in d for d in ranked)
+        assert {hit['id'] for hit in tool('search_library', query='海边')['items']} == {'event:public-event', public}
+    for ident in identifiers:
+        set_flag(ident, False)
+    assert '海边的私密条目记忆' in client.get('shared/entry-memories').json()['items']
+    for ident in (*identifiers, 'aru:s:m', 'raw:1', public_entry):
+        assert client.post('shared/open', json={'id':ident}).is_success
+    with store.connect(path, write=True) as db:
+        db.execute('INSERT INTO companion_material_source VALUES (?,?,?)', (card, 1, 'h'))
+    set_flag(card, True)
+    assert client.post('shared/open', json={'id':'aru:s:m'}).status_code == 404
+    assert client.get('privacy/event:owner-event').json() == {'private':False, 'related_private':True}
+    assert client.post('shared/open', json={'id':'event:owner-event'}).status_code == 404
+    assert client.post('shared/open', json={'id':'event:public-event'}).is_success
+    set_flag(card, False)
+    assert client.post('shared/open', json={'id':'event:owner-event'}).is_success

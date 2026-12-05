@@ -1,3 +1,4 @@
+import { MemoryPrivacyButton } from "../components/MemoryPrivacyButton.jsx";
 import { useEffect, useRef, useState } from "react";
 import { MarkdownProjection } from "../components/MarkdownProjection.jsx";
 import "./library.css";
@@ -213,6 +214,7 @@ export function LibraryPage() {
       </form> : doc && <><header className="library-reader-header">
         <div ref={heading} tabIndex={-1}><small>{doc.kind}{doc.revision && ' · 版本 '+(history?.current_revision ?? doc.revision)}</small>
           {doc.kind !== entryKind && <h2>{history?.current_title ?? doc.title}</h2>}</div>
+        {(categories.includes(doc.kind) || doc.id.startsWith("event:")) && <MemoryPrivacyButton key={doc.id} id={doc.id}/>}
         {categories.includes(doc.kind) && <div className="library-actions">
           {history ? <button disabled={busy} onClick={() => open(doc)}>返回正文</button> : <>
             <button disabled={busy} onClick={() => setDraft({...doc})}>编辑</button>

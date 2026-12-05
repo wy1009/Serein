@@ -286,9 +286,10 @@ def create_server(app: Application, *, private=False, http=False):
         if not app.settings.writable:raise ValueError('Private live MCP requires writable storage')
         from .private_mcp import add_tools
         add_tools(server,app.settings)
-    if not private and app.settings.writable and os.environ.get("SEREIN_COMPANION_LIBRARY") == "1":
+    with_library = not private and app.settings.writable and os.environ.get("SEREIN_COMPANION_LIBRARY") == "1"
+    if with_library:
         from serein_library.api import register
-        register(server, app.settings)
+        register(server, app.settings, protect=False)
     if app.settings.mcp_tools is not None:
         available = {tool.name for tool in server._tool_manager.list_tools()}
         selected = set(app.settings.mcp_tools)
@@ -356,5 +357,9 @@ def create_server(app: Application, *, private=False, http=False):
     server.list_tools, server.call_tool = list_tools, call_tool
     server._setup_handlers()
     refresh_optional()
+    # Guard the final dispatcher, including cached legacy tool names. A read-only
+    # snapshot or the live MCP profile can contain the same privacy flags.
+    from serein_library.api import protect_catalog
+    protect_catalog(server, app.settings)
     return server
 

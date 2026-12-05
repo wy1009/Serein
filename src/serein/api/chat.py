@@ -222,9 +222,16 @@ def routes(settings, services, auth):
                         'features':state['features'],'assignments':state['assignments'], 'resume':state['resume'],
                         'eyes_fallback':image_receipt.get('fallback') == 'text_only',
                         'clock':state['clock']}
+        from serein_library.privacy import privacy_version
+        privacy_key = privacy_version(settings.database)
+        restricted = bool(privacy_key)
         cache_window = window_id + ':' + digest(encode(cache_contract)) if window_id else uuid4().hex
+        # This compatible endpoint cannot authenticate a private participant.
+        # Prepared-message snapshots and /resume can contain older private text.
+        if restricted:
+            cache_window += ':' + privacy_key
         resume_query = chat_resume.continuation(query)
-        command_resume = state['features']['resume'] and state['resume']['command_enabled']
+        command_resume = not restricted and state['features']['resume'] and state['resume']['command_enabled']
         if resume_query is not None and not state['features']['resume']:
             raise HTTPException(409, 'Enable resume in Settings before using /resume')
         if resume_query is not None and not command_resume:
@@ -285,7 +292,7 @@ def routes(settings, services, auth):
                                            rounds=policy.cooldown_rounds, hours=policy.cooldown_hours)
                 cooldown = list(dict.fromkeys([*recent, *delivered_ids]))
                 result = await asyncio.to_thread(services.recall, query, method='semantic', mode='surface',
-                    min_cosine=-1, limit=2, user_utterance=True,
+                    min_cosine=-1, limit=2, user_utterance=True, shared_audience=True,
                     delivered_ids=cooldown, deadline_at=time.monotonic()+30)
                 recalled = result.get('context','')
                 selected = result.get('selected_refs',[]) if recalled else []

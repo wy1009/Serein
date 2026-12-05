@@ -124,10 +124,12 @@ const server = http.createServer(async (req, res) => {
   }
   // The browser uses the existing Aru login. Only these library routes receive the private core credential.
   const libraryPrefix = '/__serein/library-api/';
-  const library = path.startsWith(libraryPrefix) && /^(materials(\/(entry|card|ref)-[0-9a-f]{16}(\/history(\/[1-9][0-9]*)?)?)?|search|source)$/.test(path.slice(libraryPrefix.length));
+  const library = path.startsWith(libraryPrefix) && /^(materials(\/(entry|card|ref)-[0-9a-f]{16}(\/history(\/[1-9][0-9]*)?)?)?|privacy\/(?:event(?:%3A|:)[A-Za-z0-9_-]+|(?:entry|card|ref)-[0-9a-f]{16})|search|source)$/i.test(path.slice(libraryPrefix.length));
   const backend = chat || oauth || library;
   const target = backend ? core : new URL(`http://127.0.0.1:${process.env.SEREIN_PREVIEW_PORT || 4173}`);
   const headers = { ...req.headers, host: backend ? target.host : req.headers.host };
+  // Only the authenticated server-to-server integration can attest an owner DM.
+  delete headers['x-serein-audience'];
   if (library || mcpBasic) {
     headers.authorization = 'Bearer ' + memoryToken();
     delete headers.cookie;

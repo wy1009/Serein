@@ -90,7 +90,7 @@ def read_history(path, identifier):
                 'evidence': [originals[k] for k in sorted(originals)]}
 
 
-def open_source(path, identifier, *, page=None, query=None):
+def open_source(path, identifier, *, page=None, query=None, shared=False):
     revision = None
     if identifier.startswith(('raw:', 'aru:', 'event:', 'scene:')):
         doc = read_history(path, identifier)
@@ -98,6 +98,15 @@ def open_source(path, identifier, *, page=None, query=None):
         doc = store.read(path, resolve_read_id(path, identifier))
         doc.pop('imported_summary', None)
         revision = doc.pop('revision')
+    if shared:
+        from .privacy import hidden_ids
+        with store.connect(path) as db:
+            db.execute('BEGIN')
+            hidden = hidden_ids(db)
+        if doc['id'] in hidden or any(r['id'] in hidden for r in doc.get('evidence', [])):
+            raise store.SourceUnavailable('这条来源已撤下或不可读，请重新搜索。')
+        if 'imported_source_ids' in doc:
+            doc['imported_source_ids'] = [i for i in doc['imported_source_ids'] if i not in hidden]
     body = doc['content']
     total = max(1, (len(body) + PAGE_CHARS - 1) // PAGE_CHARS)
     if query:
@@ -124,14 +133,14 @@ def open_source(path, identifier, *, page=None, query=None):
     return doc
 
 
-def register_aru_tools(server, settings):
+def register_aru_tools(server, settings, owner_request):
     from mcp.types import ToolAnnotations
     path = settings.database
 
     def openMemorySource(id: str, page: Annotated[int, Field(ge=1)] | None = None,
                          query: str | None = None) -> dict[str, Any]:
         """打开任一 search_library 结果或资料目录项。直接传返回的 id 即可。事件或场景同时返回正文和当前绑定的备份原话 evidence；聊天原文带说话人和日期。信息卡和长期资料读全文后可沿用 cardId 或 reference 更新。page 从 1 开始；query 按原文字面定位页码。"""
-        return open_source(path, id, page=page, query=query)
+        return open_source(path, id, page=page, query=query, shared=not owner_request())
 
     def writeInformationCard(subject: str, content: str, cardId: str | None = None) -> dict[str, Any]:
         """在 Serein 保存信息卡。新建传 subject（主题）和 content（完整正文）。补写旧卡先读全文，将原有内容和改动合在 content 里，并原样带回 cardId。"""
