@@ -302,6 +302,9 @@ def passages(body, size=1000):
         start = end
 
 
+POLARIS_BOUND_ORIGINALS = True
+
+
 def original_rows(db, *, number=None, message=None):
     """Current backup originals shared by search, direct reads and bound evidence."""
     from serein.compat.originals import READABLE
@@ -311,9 +314,14 @@ def original_rows(db, *, number=None, message=None):
     tables = db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('aru_scope','aru_original')").fetchone()
     if tables[0] != 2:
         return
+    source_filter = "source='aru'"
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='polaris_bindings'").fetchone():
+        source_filter = """(source='aru' OR (source='polaris' AND EXISTS (
+            SELECT 1 FROM polaris_bindings b WHERE b.source=raw_events.source
+            AND b.session=raw_events.session_id AND b.mid=raw_events.source_event_id)))"""
     sql = """SELECT r.id,r.role,r.text,r.event_hash,r.created_at,o.text AS exported,
                     o.stamp,o.session,o.seq FROM
-        (SELECT * FROM raw_events WHERE source='aru' AND """ + READABLE + """) r
+        (SELECT * FROM raw_events WHERE """ + source_filter + """ AND """ + READABLE + """) r
         JOIN aru_scope a ON a.session=r.session_id AND a.allowed=1
         JOIN aru_original o ON o.source=r.source AND o.session=r.session_id AND o.mid=r.source_event_id
             AND o.role=r.role"""

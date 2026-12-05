@@ -19,6 +19,25 @@ class Materials(unittest.TestCase):
         store.setup(self.db)
         self.settings = SimpleNamespace(database=self.db)
 
+    def test_polaris_original_requires_active_binding_and_scope(self):
+        with store.connect(self.db, write=True) as db, db:
+            db.executescript("""
+                CREATE TABLE raw_events(id INTEGER PRIMARY KEY,source,session_id,source_event_id,role,
+                    text,event_hash,created_at,metadata_json);
+                CREATE TABLE aru_scope(session PRIMARY KEY, allowed);
+                CREATE TABLE aru_original(source,session,mid,role,text,stamp,seq);
+                INSERT INTO aru_scope VALUES('room',1);
+                INSERT INTO raw_events VALUES(1,'polaris','room','message','user','test','h','2025-01-01','{}');
+                INSERT INTO aru_original VALUES('polaris','room','message','user','test',1,1);
+            """)
+            self.assertEqual(list(store.original_rows(db)), [])
+            db.execute('CREATE TABLE polaris_bindings(room,source,session,mid,version)')
+            self.assertEqual(list(store.original_rows(db)), [])
+            db.execute("INSERT INTO polaris_bindings VALUES('room','polaris','room','message','v1')")
+            self.assertEqual([r['id'] for r in store.original_rows(db, message=('room','message'))], [1])
+            db.execute("UPDATE aru_scope SET allowed=0")
+            self.assertEqual(list(store.original_rows(db, number=1)), [])
+
     def test_entry_memories_use_live_bodies_and_legacy_import_does_not_undo_edits(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
