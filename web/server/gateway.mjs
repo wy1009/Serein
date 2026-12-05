@@ -5,10 +5,13 @@ import { randomBytes } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { memoryToken } from './sereinBackend.mjs';
 import { preview } from 'vite';
-import { requireBrowserAuth, requireWebAuth } from './aru_serein_web_auth.mjs';
+import { hasAruCredentials, requireBrowserAuth as requireAruBrowserAuth, requireWebAuth as requireAruBasic } from './aru_serein_web_auth.mjs';
+import { requireWebAuth } from './webAuth.mjs';
 
 const filename = process.env.SEREIN_WEB_AUTH_FILE;
 if (!filename) throw new Error('SEREIN_WEB_AUTH_FILE is required');
+const aruAuth = hasAruCredentials(filename);
+const requireBrowserAuth = aruAuth ? requireAruBrowserAuth : requireWebAuth;
 const core = new URL(process.env.SEREIN_MEMORY_URL);
 let publicOrigin = null;
 if (process.env.SEREIN_PUBLIC_ORIGIN) {
@@ -51,8 +54,8 @@ const server = http.createServer(async (req, res) => {
     res.end('{"detail":"OAuth requires a configured HTTPS public origin"}');return;
   }
   const chat = bearerPaths.has(path) || mcp;
-  const mcpBasic = mcp && /^Basic /i.test(req.headers.authorization || '');
-  if (mcpBasic && !requireWebAuth(req, res, filename)) return;
+  const mcpBasic = aruAuth && mcp && /^Basic /i.test(req.headers.authorization || '');
+  if (mcpBasic && !requireAruBasic(req, res, filename)) return;
   if (mcp && req.headers.origin) {
     let originOK = false;
     try { originOK = new URL(req.headers.origin).host === req.headers.host; } catch {}

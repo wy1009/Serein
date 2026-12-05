@@ -1,12 +1,22 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 
+const inboxDigest = /^\s*INBOX_DIGEST\s*=\s*["']?([a-f0-9]{64})["']?\s*$/m;
+
+export function hasAruCredentials(filename) {
+  try {
+    return inboxDigest.test(readFileSync(filename, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
 // Match aru_portal.authorized, including passwords containing colons or UTF-8.
 export function requireWebAuth(request, response, filename) {
   let expected;
   try {
     const config = readFileSync(filename, "utf8");
-    const match = /^\s*INBOX_DIGEST\s*=\s*["']?([a-f0-9]{64})["']?\s*$/m.exec(config);
+    const match = inboxDigest.exec(config);
     if (!match) throw new Error("Missing backup login digest");
     expected = Buffer.from(match[1], "hex");
   } catch {

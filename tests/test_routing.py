@@ -17,7 +17,7 @@ def routes(tmp_path):
     data = {'format':'serein-query-routes-v1', 'profile':profile, 'dimension':2, 'generation':'test-v1',
             'policy':dict(min_score=.72,min_margin=.06,aggregation_top_k=1,boundary_veto_enabled=True,
                           boundary_veto_min_score=.62,boundary_veto_max_deficit=.03),
-            'routes':[dict(name='present_chitchat',action='skip',threshold=.6,vectors=[[1,0]]),
+            'routes':[dict(name='custom_skip',action='skip',threshold=.6,vectors=[[1,0]]),
                       dict(name='memory',action='recall',threshold=.7,vectors=[[0,1]])], 'boundaries':[]}
     path.write_text(json.dumps(data), encoding='utf-8')
     return path,data
@@ -75,11 +75,8 @@ def test_skip_stops_reranking_but_explicit_reading_is_preserved(routed_recall):
     assert not scored
 
 
-@pytest.mark.parametrize('route', ['present_chitchat', 'present_reality', '技术闲聊', 'custom_skip'])
-def test_published_skip_stops_before_candidate_retrieval(routed_recall, monkeypatch, route):
-    engine, path, data, embedded, scored = routed_recall
-    data['routes'][0]['name'] = route
-    path.write_text(json.dumps(data), encoding='utf-8')
+def test_published_skip_stops_before_candidate_retrieval(routed_recall, monkeypatch):
+    engine, _, _, embedded, scored = routed_recall
 
     def unexpected_candidates(*args, **kwargs):
         pytest.fail('A final skip must stop before opening candidate retrieval')
@@ -94,6 +91,10 @@ def test_published_skip_stops_before_candidate_retrieval(routed_recall, monkeypa
 
 
 @pytest.mark.parametrize('case,reason', [
+    ('present_chitchat', 'companion_chat_recall'),
+    ('present_reality', 'companion_chat_recall'),
+    ('intimate_contact', 'companion_chat_recall'),
+    ('技术闲聊', 'companion_chat_recall'),
     ('below_threshold', 'uncertain_route'),
     ('small_margin', 'uncertain_route'),
     ('boundary', 'recall_boundary'),
@@ -103,7 +104,9 @@ def test_published_skip_stops_before_candidate_retrieval(routed_recall, monkeypa
 @pytest.mark.parametrize('score', [.9, .64])
 def test_final_recall_reaches_body_scoring_without_a_second_intent_gate(routed_recall, case, reason, score):
     engine, path, data, embedded, scored = routed_recall
-    if case == 'below_threshold':
+    if reason == 'companion_chat_recall':
+        data['routes'][0]['name'] = case
+    elif case == 'below_threshold':
         data['routes'][0]['vectors'] = [[.47, math.sqrt(1 - .47 ** 2)]]
     elif case == 'small_margin':
         data['routes'][0]['vectors'] = [[.8, .6]]

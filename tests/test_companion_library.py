@@ -358,5 +358,21 @@ class Materials(unittest.TestCase):
             self.assertEqual((recalled['titles'], recalled['count']), (1, 0))
             self.assertNotIn(ref, recalled['context'])
 
+
+def test_fresh_service_initializes_enabled_library(tmp_path, monkeypatch):
+    from serein.bootstrap import initialize
+    from serein.config import Settings
+
+    monkeypatch.setenv("SEREIN_COMPANION_LIBRARY", "1")
+    settings = Settings(database=tmp_path / "fixture.db", writable=True)
+    initialize(settings)
+    assert store.catalog(settings.database) == []
+    card_id = store.create(settings.database, "信息卡", "花园", "种了薄荷。")
+    initialize(settings)
+    assert store.read(settings.database, card_id)["content"] == "种了薄荷。"
+    with store.connect(settings.database) as db:
+        assert [row[0] for row in store.sources(db, ("信息卡", "事件", "原文"))] == [card_id]
+
+
 if __name__=='__main__':
     unittest.main()

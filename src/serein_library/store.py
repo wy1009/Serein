@@ -255,6 +255,10 @@ def original_rows(db, *, number=None, message=None):
     from serein.compat.originals import READABLE
     from serein.compat.germany.raw_events import strip_raw_client_context
 
+    # A fresh Serein instance can use materials before any Aru backup is imported.
+    tables = db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('aru_scope','aru_original')").fetchone()
+    if tables[0] != 2:
+        return
     sql = """SELECT r.id,r.role,r.text,r.event_hash,r.created_at,o.text AS exported,
                     o.stamp,o.session,o.seq FROM
         (SELECT * FROM raw_events WHERE source='aru' AND """ + READABLE + """) r

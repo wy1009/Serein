@@ -16,6 +16,23 @@ Serein 是一个可自行部署、面向个人使用的 AI 记忆服务。它提
 
 [功能](#功能) · [记忆怎么存](#记忆怎么存) · [Scene 与 Event](#scene-与-event) · [怎么召回](#怎么召回) · [Hook 接入](#hook-接入已有聊天宿主) · [召回格式](#召回的是什么格式) · [日记与暗房](#日记与暗房) · [Arc／叙事卷](#arc与叙事卷) · [自动摘要](#自动摘要) · [换窗](#换窗窗影与-resume) · [可选功能](#其他可选功能) · [论文](#设计与论文) · [雨夜花园](#雨夜花园) · [安装](#一键脚本与开始使用)
 
+## 顾守服务分支
+
+`gushou` 维护 Aru 和北极星共用的 Serein 记忆服务。它基于上游提交 `fdab5a8`。标签 `gushou-baseline-20261205` 保存了与当时 VPS 运行代码核对过的版本。后续上游更新从 `main` 合入这个分支。
+
+服务端的记忆检索和重排在 `src/serein/`，信息卡、长期资料、历史版本和统一搜索在 `src/serein_library/`，资料管理界面在 `web/`。聊天客户端和模型网关通过 HTTP 或 MCP 访问服务。原 Aru 网关和北极星各自维护聊天接入，部署时可分别指定代码版本、数据库和端口。
+
+从本分支的提交重建时，在独立 Python 虚拟环境中运行：
+
+```sh
+python -m pip install -c constraints-runtime.txt '.[http,embedding,mcp,background]'
+(cd web && npm ci && npm run build)
+```
+
+Aru 的独立服务沿用 `python -m serein.launch --config <配置文件> http --live --host 127.0.0.1 --port <端口>`。通过 `SEREIN_HTTP_TOKEN_FILE` 提供服务凭据，设置 `SEREIN_COMPANION_LIBRARY=1` 启用资料库 HTTP/MCP 扩展。Web 管理端沿用 `SEREIN_WEB_AUTH_FILE` 指定的凭据格式，支持标准 Serein 登录和已有 Aru 备份登录。北极星的 [记忆服务入口](https://github.com/wy1009/polaris-local-first/blob/2.0/server/selfhost/ops/serve_memory.py) 从 Python 环境导入同一套模块，并使用自己的数据库。安装本分支后，应移除 Python 搜索路径里优先级更高的旧版 `serein_library`，避免旧文件遮蔽新代码。
+
+上游 Serein 与移入的扩展分别保留原许可证，见 [来源说明](NOTICE-companion)。
+
 ## 功能
 
 | 想做什么 | Serein 提供什么 |

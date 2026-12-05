@@ -70,7 +70,7 @@ def upgraded(tmp_path):
     prepared={'format':'serein-query-routes-v1','profile':profile,'dimension':2,'generation':'fixture',
         'policy':{'min_score':.72,'min_margin':.06,'aggregation_top_k':1,'boundary_veto_enabled':True,
                   'boundary_veto_min_score':.62,'boundary_veto_max_deficit':.03},
-        'routes':[{'name':'present_chitchat','action':'skip','threshold':.6,'vectors':[[1,0]]}],
+        'routes':[{'name':'custom_skip','action':'skip','threshold':.6,'vectors':[[1,0]]}],
         'boundaries':[]}
     route_path.write_text(json.dumps(prepared),'utf-8')
     return settings,background,route_path
