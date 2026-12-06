@@ -71,14 +71,5 @@ def load_settings(path):
     if mcp.keys()-{'tools'} or ('tools' in mcp and
         (not isinstance(mcp['tools'],list) or any(not isinstance(t,str) for t in mcp['tools']))):
         raise ValueError('mcp.tools must be an explicit list of tool names')
-    tools = mcp.get('tools')
-    if tools is not None:
-        # Migrate explicit selections without exposing old MCP names or granting new permissions.
-        renamed = {
-            'openMemorySource': 'open_memory_source', 'writeInformationCard': 'write_information_card',
-            'writeLongTermReference': 'write_long_term_reference', 'updateLongTermReference': 'update_long_term_reference',
-        }
-        retired = {'read_material', 'create_material', 'update_material'}
-        tools = list(dict.fromkeys(renamed.get(name, name) for name in tools if name not in retired))
     return Settings(location(storage["database"]), location(storage["index"]) if storage.get("index") else None,
-                    extensions, runtime.get("writable", False), source, embedding, recall, reranker, background, tools)
+                    extensions, runtime.get("writable", False), source, embedding, recall, reranker, background, mcp.get('tools'))

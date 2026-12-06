@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from serein.api.http import create_app
-from serein.config import Settings
+from serein.config import Settings, load_settings
 from serein.core import Store
 from serein.core.search import build_index
 from serein.deployment import save_settings
@@ -414,15 +414,27 @@ def test_cached_mcp_event_readers_require_owner_direct_attestation(tmp_path, mon
         assert 'Synthetic private body' not in str(ordinary)
         assert ordinary.get('error') or ordinary['result']['isError']
 
+RETIRED_LIBRARY_TOOLS = (
+    'read_material', 'create_material', 'update_material', 'openMemorySource',
+    'writeInformationCard', 'writeLongTermReference', 'updateLongTermReference',
+)
+
+
+def test_reject_retired_library_tools_in_explicit_config(tmp_path):
+    config = tmp_path / 'serein.toml'
+    names = ', '.join(f'"{name}"' for name in ('search_library', *RETIRED_LIBRARY_TOOLS))
+    config.write_text(f'[storage]\ndatabase="catalog.db"\n[runtime]\nwritable=true\n[mcp]\ntools=[{names}]')
+    with pytest.raises(ValueError, match='Selected MCP tools are unavailable') as exc:
+        create_app(load_settings(config), token='fixture', live=True)
+    assert str(exc.value).endswith(', '.join(sorted(RETIRED_LIBRARY_TOOLS)))
+
+
 @pytest.mark.parametrize('profile', ['default', 'explicit', 'disabled'])
 def test_library_catalog_on_standard_http_entry(tmp_path, monkeypatch, profile):
-    from serein.config import load_settings
     config = tmp_path / 'serein.toml'
-    old = ['read_material', 'create_material', 'update_material', 'openMemorySource',
-           'writeInformationCard', 'writeLongTermReference', 'updateLongTermReference']
     tools = ['list_materials', 'search_library', 'open_memory_source', 'write_information_card',
              'write_long_term_reference', 'update_long_term_reference']
-    selection = '\n[mcp]\ntools=["read_material","openMemorySource","writeInformationCard"]' if profile in ('explicit', 'disabled') else ''
+    selection = '\n[mcp]\ntools=["open_memory_source","write_information_card"]' if profile in ('explicit', 'disabled') else ''
     config.write_text('[storage]\ndatabase="catalog.db"\n[runtime]\nwritable=true' + selection)
     if profile == 'disabled':
         with Store(tmp_path / 'catalog.db'):
@@ -444,8 +456,8 @@ def test_library_catalog_on_standard_http_entry(tmp_path, monkeypatch, profile):
         names = {t['name'] for t in rpc('tools/list', {})['tools']}
         expected = set(tools) if profile == 'default' else set(tools[2:4]) if profile == 'explicit' else set()
         assert names.intersection(tools) == expected
-        assert names.isdisjoint(old)
-        for name in old:
+        assert names.isdisjoint(RETIRED_LIBRARY_TOOLS)
+        for name in RETIRED_LIBRARY_TOOLS:
             result = rpc('tools/call', dict(name=name, arguments={}))
             assert result['isError'] and 'Unknown tool' in result['content'][0]['text']
         if profile != 'disabled':
