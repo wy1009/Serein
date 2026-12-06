@@ -1,13 +1,11 @@
 """Serein HTTP and MCP entry points sharing one canonical read/write implementation."""
 from typing import Any, Literal
-from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import privacy, store
 from .aru_tools import open_source, register_aru_tools
 from .search import KINDS, STRONG_RELEVANCE, recall, search
 
-Kind = Literal['信息卡','长期资料']
 SearchKind = Literal['信息卡','长期资料','事件','原文']
 
 
@@ -62,6 +60,7 @@ class EventQuery(Query):
 
 def new(settings, data):
     if data.kind != store.ENTRY and not data.title.strip():
+        from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="请填写资料标题")
     i = store.create(settings.database,data.kind,data.title,data.content,data.request_id)
     return {k:v for k,v in store.read(settings.database,i).items() if k != 'content'}
@@ -78,7 +77,7 @@ def find(settings, data, default_kinds=KINDS):
 def search_with_open_actions(settings, query, kind, limit, *, shared):
     result = search(settings, query, kinds=[kind] if kind else KINDS, limit=limit, shared=shared)
     selected = getattr(settings, 'mcp_tools', None)
-    if selected is not None and 'openMemorySource' not in selected:
+    if selected is not None and 'open_memory_source' not in selected:
         return result
     items = []
     for hit in result['items']:
@@ -94,7 +93,7 @@ def search_with_open_actions(settings, query, kind, limit, *, shared):
                 continue
         if hit['title'] != doc['title'] or hit['passage'] not in doc['content']:
             continue
-        hit['open'] = {'name': 'openMemorySource', 'arguments': {'id': hit['id']}}
+        hit['open'] = {'name': 'open_memory_source', 'arguments': {'id': hit['id']}}
         if not items and hit['relevance'] is not None and hit['relevance'] >= STRONG_RELEVANCE:
             hit['opened'] = doc
         items.append(hit)
@@ -105,6 +104,7 @@ def shared_open(settings, data):
     try:
         return open_source(settings.database, data.id, page=data.page, query=data.query, shared=True)
     except (store.SourceUnavailable, ValueError):
+        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="来源不可用") from None
 
 
@@ -127,8 +127,10 @@ def visible_events(settings, identifiers, chars=460):
             'context_block_sizes':[len(b) for b in blocks]}
 
 
-def routes(settings, auth):
-    store.setup(settings.database)
+def routes(settings, auth, *, initialize=True):
+    from fastapi import APIRouter, Header, HTTPException
+    if initialize:
+        store.setup(settings.database)
     router = APIRouter(prefix='/v1/library', dependencies=auth)
 
     @router.get('/privacy/{identifier}')
@@ -255,53 +257,29 @@ def register(server, settings, *, protect=True):
     from mcp.types import ToolAnnotations
 
     def list_materials() -> dict[str,Any]:
-        """列出所有信息卡和长期资料的标题、类型及 ID。已有 ID 时直接用 Serein 的 openMemorySource。"""
+        """列出所有信息卡和长期资料的标题、类型及 ID。已有 ID 时直接用 Serein 的 open_memory_source。"""
         return {'items':store.catalog(settings.database, shared=not owner_request(server))}
-
-    def read_material(id: str) -> dict[str,Any]:
-        """按目录或搜索给出的稳定 ID 直接读取信息卡或长期资料的完整原文。revision 是更新时要传的当前版本。"""
-        if not owner_request(server) and privacy.flag(settings.database, id)['private']:
-            raise store.SourceUnavailable("来源不可用")
-        return store.read(settings.database,id)
-
-    def update_material(id: str, expected_revision: int, title: str | None=None, content: str | None=None,
-                        old_text: str | None=None, new_text: str | None=None) -> dict[str,Any]:
-        """先 read_material 读原文，然后沿用 id 和 revision 更新同一份资料。局部修改传正文中唯一的原段落 old_text 和替换段落 new_text；整体重写传 content。只改标题可只传 title。发生版本冲突时重新读取。"""
-        if id.startswith('entry-'):
-            raise ValueError('请在 Serein 后台编辑条目记忆')
-        return change(settings,id,Change(expected_revision=expected_revision,title=title,content=content,
-                                          old_text=old_text,new_text=new_text))
-
-    def create_material(kind: Kind, title: str, content: str, request_id: str) -> dict[str,Any]:
-        """新建一份信息卡或长期资料，传标题和完整正文，重试沿用 request_id。补充已有资料请先读后更新同一个 ID。"""
-        return new(settings,New(kind=kind,title=title,content=content,request_id=request_id))
 
     def search_library(query: str, kind: SearchKind | None=None, limit: int=10) -> dict[str,Any]:
         """搜索以往的事、聊天原话、信息卡和长期资料。只传 query 即可同时查关键词和语义；可用 kind 缩小范围。首条强相关结果的 opened 里有全文；够用就直接回答。想看其他某条时，照用该条 open 给出的 Serein MCP 工具名和参数。"""
         shared = not owner_request(server)
         return search_with_open_actions(settings, query, kind, limit, shared=shared)
 
-    for fn in (list_materials,read_material,search_library,create_material,update_material):
-        readonly = fn in (list_materials,read_material,search_library)
-        server.add_tool(fn,annotations=ToolAnnotations(readOnlyHint=readonly,destructiveHint=False,
-                                                       idempotentHint=fn!=update_material,openWorldHint=False))
+    for fn in (list_materials, search_library):
+        server.add_tool(fn, annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False,
+                                                        idempotentHint=True, openWorldHint=False))
 
     register_aru_tools(server, settings, lambda: owner_request(server))
-    # Existing callers can finish calls from a cached catalog. Expose one workflow
-    # to new clients, respecting an operator's explicit legacy tool selection.
     if getattr(settings, 'mcp_tools', None) is None:
         original_list = server.list_tools
 
         async def list_current_tools():
-            legacy = {'read_material', 'create_material', 'update_material'}
             specialist_help = {
                 'read_memory': '专用：读日记、叙事卷等原生对象或指定历史版本。普通 search_library 结果按该条的 open 打开。',
                 'source_message_read': '专用：一次读多条原话、前后文或 source: 证据 ID。普通 search_library 结果按该条的 open 打开。',
             }
             visible = []
             for tool in await original_list():
-                if tool.name in legacy:
-                    continue
                 if tool.name in specialist_help:
                     tool = tool.model_copy(update={'description': specialist_help[tool.name]})
                 visible.append(tool)
@@ -317,7 +295,7 @@ def register(server, settings, *, protect=True):
 def protect_catalog(server, settings):
     original_call = server.call_tool
     original_catalog = server.list_tools
-    public_readers = {'openMemorySource', 'search_library', 'list_materials', 'read_material'}
+    public_readers = {'open_memory_source', 'search_library', 'list_materials'}
 
     async def scoped_call(name, arguments):
         if name not in public_readers and not owner_request(server) and privacy.has_private(settings.database):

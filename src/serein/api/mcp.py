@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ConfigDict, StrictBool, BeforeValidator, 
 
 from serein.application import Application
 from serein.compat.scenes import Scenes
+from serein_library import LIBRARY_TOOLS, library_enabled
 from .read_text import arc_materials_text, favorites_text, find_arc_text, memory_text, recall_text
 
 
@@ -286,9 +287,14 @@ def create_server(app: Application, *, private=False, http=False):
         if not app.settings.writable:raise ValueError('Private live MCP requires writable storage')
         from .private_mcp import add_tools
         add_tools(server,app.settings)
-    with_library = not private and app.settings.writable and os.environ.get("SEREIN_COMPANION_LIBRARY") == "1"
+    with_library = not private and library_enabled(app.settings)
     if with_library:
         from serein_library.api import register
+        from serein_library.store import setup
+        from ..core.store import Store
+        with Store(app.settings.database):
+            pass
+        setup(app.settings.database)
         register(server, app.settings, protect=False)
     if app.settings.mcp_tools is not None:
         available = {tool.name for tool in server._tool_manager.list_tools()}
@@ -296,7 +302,7 @@ def create_server(app: Application, *, private=False, http=False):
         if not private and 'save_memory' in selected:
             selected.remove('save_memory')
             selected.update({'write_scene', 'edit_scene'})
-        optional_catalog = internal_tools | set(gated_tools) | {'window_shadow_read','dream_read','memo_create','memo_list','memo_update','window_shadow_write','source_message_search','source_message_read','narrative_volume','read_favorites','promote_event_to_scene','list_event_mailbox','read_event_mailbox','save_event_mailbox_draft','read_preferences','write_preference','edit_preference','delete_preference'}
+        optional_catalog = internal_tools | LIBRARY_TOOLS | set(gated_tools) | {'window_shadow_read','dream_read','memo_create','memo_list','memo_update','window_shadow_write','source_message_search','source_message_read','narrative_volume','read_favorites','promote_event_to_scene','list_event_mailbox','read_event_mailbox','save_event_mailbox_draft','read_preferences','write_preference','edit_preference','delete_preference'}
         if selected - available - optional_catalog:
             raise ValueError('Selected MCP tools are unavailable: '+', '.join(sorted(selected-available-optional_catalog)))
         for name in available-selected:
@@ -357,7 +363,7 @@ def create_server(app: Application, *, private=False, http=False):
     server.list_tools, server.call_tool = list_tools, call_tool
     server._setup_handlers()
     refresh_optional()
-    # Guard the final dispatcher, including cached legacy tool names. A read-only
+    # Guard the final dispatcher as well as tool discovery. A read-only
     # snapshot or the live MCP profile can contain the same privacy flags.
     from serein_library.api import protect_catalog
     protect_catalog(server, app.settings)

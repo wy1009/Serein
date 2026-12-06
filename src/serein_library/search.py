@@ -222,7 +222,7 @@ def recall(settings, query, *, shared=False):
     directory = catalog(settings.database, shared=shared)
     current = {d['id']: d['revision'] for d in directory}
     items = [r for r in hits['items'] if current.get(r['id']) == r['revision']]
-    lines = ['[Serein 资料目录]', '要读这份目录里某条资料的全文，直接调用 serein_openMemorySource，把该行的 id 原样传给参数 id。若找不到工具，用 listMCPTools(server="serein") 查 Serein 目录，按返回的 call_as 调用。更新时沿用返回的 cardId 或 reference。']
+    lines = ['[Serein 资料目录]', '要读全文，请用工具目录里 Serein 的 open_memory_source，把该行的 id 原样传给参数 id。更新时沿用返回的 cardId 或 reference。']
     lines.extend(json.dumps({k:d[k] for k in ('kind','title','id')},ensure_ascii=False) for d in directory)
     lines.append('[/Serein 资料目录]')
     if items:

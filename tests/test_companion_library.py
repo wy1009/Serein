@@ -120,32 +120,26 @@ class Materials(unittest.TestCase):
         store.create(dbfile, store.ENTRY, '周末', '周六有空')
         self.assertEqual(store.entry_memories(dbfile), ['周六有空'])
 
-    def test_mcp_read_update_and_conflicting_revision(self):
-        from mcp.server.fastmcp import FastMCP
-        from serein_library.api import register
-        server = FastMCP('synthetic')
-        register(server,self.settings)
-        async def scenario():
-            async def call(name, **data):
-                result = await server.call_tool(name,data)
-                return result[1]
-            for kind in store.CATEGORIES:
-                body = '  第一段。\n\n' + ('保留这行，逐字读回。\n' * 900) + '\n旧约定\n'
-                created = await call('create_material',kind=kind,title='示例',content=body,request_id=kind)
-                again = await call('create_material',kind=kind,title='示例',content=body,request_id=kind)
-                self.assertEqual(created,again)
-                item = await call('read_material',id=created['id'])
-                self.assertEqual(body,item['content'])
-                saved = await call('update_material',id=item['id'],expected_revision=item['revision'],
-                                   old_text='旧约定',new_text='新约定')
-                self.assertEqual(saved['revision'],2)
-                with self.assertRaisesRegex(Exception,'重读'):
-                    await call('update_material',id=item['id'],expected_revision=1,content='并发覆盖')
-                actual = await call('read_material',id=item['id'])
-                self.assertEqual(actual['content'],body.replace('旧约定','新约定'))
-                self.assertEqual(actual['title'],item['title'])
-            self.assertEqual(len((await call('list_materials'))['items']),2)
-        asyncio.run(scenario())
+    def test_admin_read_update_and_conflicting_revision(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from serein_library.api import routes
+        app = FastAPI()
+        app.include_router(routes(self.settings, []))
+        client = TestClient(app, base_url='http://testserver/v1/library/')
+        for kind in store.CATEGORIES:
+            body = '  第一段。\n\n' + ('保留这行，逐字读回。\n' * 900) + '\n旧约定\n'
+            draft = dict(kind=kind, title='示例', content=body, request_id=kind)
+            created = client.post('materials', json=draft).json()
+            self.assertEqual(created, client.post('materials', json=draft).json())
+            path = 'materials/' + created['id']
+            item = client.get(path).json()
+            self.assertEqual(body, item['content'])
+            edit = client.patch(path, json=dict(expected_revision=item['revision'], old_text='旧约定', new_text='新约定'))
+            self.assertEqual(edit.json()['revision'], 2)
+            with self.assertRaisesRegex(ValueError, '重读'):
+                client.patch(path, json=dict(expected_revision=1, content='并发覆盖'))
+            self.assertEqual(client.get(path).json()['content'], body.replace('旧约定', '新约定'))
 
     def material_server(self):
         from mcp.server.fastmcp import FastMCP
@@ -201,19 +195,19 @@ class Materials(unittest.TestCase):
             return asyncio.run(server.call_tool(name, data))[1]
 
         catalog = {tool.name: tool for tool in asyncio.run(server.list_tools())}
-        self.assertEqual(set(catalog), {'list_materials', 'search_library', 'openMemorySource',
-                                       'writeInformationCard', 'writeLongTermReference', 'updateLongTermReference'})
-        self.assertFalse(catalog['writeInformationCard'].inputSchema['additionalProperties'])
-        card = call('writeInformationCard', subject='小花园', content='薄荷')
-        self.assertEqual(call('writeInformationCard', subject='小花园', content='薄荷'), card)
+        self.assertEqual(set(catalog), {'list_materials', 'search_library', 'open_memory_source',
+                                       'write_information_card', 'write_long_term_reference', 'update_long_term_reference'})
+        self.assertFalse(catalog['write_information_card'].inputSchema['additionalProperties'])
+        card = call('write_information_card', subject='小花园', content='薄荷')
+        self.assertEqual(call('write_information_card', subject='小花园', content='薄荷'), card)
         barrier = Barrier(2)
 
         def edit(herb):
-            original = call('openMemorySource', **card)
+            original = call('open_memory_source', **card)
             barrier.wait(timeout=10)
             body = original['content'] + '、' + herb
             try:
-                call('writeInformationCard', subject=original['title'], content=body, cardId=original['cardId'])
+                call('write_information_card', subject=original['title'], content=body, cardId=original['cardId'])
             except Exception as exc:
                 if '重读' not in str(exc):
                     raise
@@ -223,14 +217,14 @@ class Materials(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(edit, ['紫苏', '迷迭香']))
         self.assertEqual(results.count(None), 1)
-        latest = call('openMemorySource', **card)
+        latest = call('open_memory_source', **card)
         self.assertIn(latest['content'], results)
         with self.assertRaises(Exception):
-            call('writeInformationCard', subject='新标题', content='误拼标识', cardID=latest['cardId'])
+            call('write_information_card', subject='新标题', content='误拼标识', cardID=latest['cardId'])
         with self.assertRaisesRegex(Exception, '先用'):
-            call('writeInformationCard', subject='新标题', content='没有先读', cardId=card['id'])
+            call('write_information_card', subject='新标题', content='没有先读', cardId=card['id'])
         with self.assertRaisesRegex(Exception, '先用'):
-            call('updateLongTermReference', content='误用标识', reference=latest['cardId'])
+            call('update_long_term_reference', content='误用标识', reference=latest['cardId'])
         self.assertEqual(len(call('list_materials')['items']), 1)
 
     def test_material_history_is_bounded_and_restores_without_overwriting_edits(self):
@@ -256,8 +250,8 @@ class Materials(unittest.TestCase):
                         db.execute('INSERT INTO companion_material_origin VALUES (?,?)', (doc, '迁入摘要'))
                     store.update(self.db, doc, 1, title='标题乙', content='甲\n丙\n', summary='')
                 else:
-                    handle = call('openMemorySource', id=doc)['cardId']
-                    call('writeInformationCard', cardId=handle, subject='标题乙', content='甲\n丙\n')
+                    handle = call('open_memory_source', id=doc)['cardId']
+                    call('write_information_card', cardId=handle, subject='标题乙', content='甲\n丙\n')
                 diff = client.get(url + '/history').json()
                 fields = {d['field']:(d['before'], d['after']) for d in diff['changes']}
                 self.assertEqual(fields['content'], ('乙\n', '丙\n'))
@@ -298,37 +292,37 @@ class Materials(unittest.TestCase):
             return asyncio.run(server.call_tool(name, data))[1]
 
         body = '甲' * PAGE_CHARS + '第二页'
-        ref = call('writeLongTermReference', title='随笔', content=body, summary='原摘要')
-        partial = call('openMemorySource', **ref, page=2, query='第二页')
+        ref = call('write_long_term_reference', title='随笔', content=body, summary='原摘要')
+        partial = call('open_memory_source', **ref, page=2, query='第二页')
         self.assertEqual((partial['content'], partial['matchedPages']), ('第二页', [2]))
         self.assertNotIn('reference', partial)
-        full = call('openMemorySource', **ref)
+        full = call('open_memory_source', **ref)
         self.assertEqual(full['content'], body)
-        call('updateLongTermReference', reference=full['reference'], content=body, summary='新摘要')
-        observed = call('openMemorySource', id=full['reference'])
+        call('update_long_term_reference', reference=full['reference'], content=body, summary='新摘要')
+        observed = call('open_memory_source', id=full['reference'])
         self.assertEqual(observed['summary'], '新摘要')
         self.assertNotEqual(observed['reference'], full['reference'])
         store.update(self.db, ref['id'], 2, title='管理员改了标题')
         with self.assertRaisesRegex(Exception, '重读'):
-            call('updateLongTermReference', reference=observed['reference'], content='旧稿')
-        current = call('openMemorySource', **ref)
-        call('updateLongTermReference', reference=current['reference'], content='修订正文')
-        saved = call('openMemorySource', **ref)
+            call('update_long_term_reference', reference=observed['reference'], content='旧稿')
+        current = call('open_memory_source', **ref)
+        call('update_long_term_reference', reference=current['reference'], content='修订正文')
+        saved = call('open_memory_source', **ref)
         self.assertEqual((saved['title'], saved['summary']), ('管理员改了标题', '新摘要'))
 
         uid = '12345678-1234-4012-8000-abcdef000000'
         original = store.create(self.db, '信息卡', '旧卡', '旧正文', source_id='aru-card-' + uid)
-        self.assertEqual(call('openMemorySource', id='memory_event:' + uid.upper())['id'], original)
-        self.assertEqual(call('openMemorySource', id='card:12345678')['id'], original)
+        self.assertEqual(call('open_memory_source', id='memory_event:' + uid.upper())['id'], original)
+        self.assertEqual(call('open_memory_source', id='card:12345678')['id'], original)
         store.create(self.db, '信息卡', '同前缀的卡', '另一个正文', source_id='aru-card-' + uid[:-1] + '1')
         with self.assertRaisesRegex(Exception, '未唯一'):
-            call('openMemorySource', id='card:12345678')
+            call('open_memory_source', id='card:12345678')
 
         opaque = 'mem_9876543210abcdef9876543210ab'
         card = store.create(self.db, '信息卡', '迁入的卡', '现行卡片', source_id='aru-card-' + opaque)
-        self.assertEqual(call('openMemorySource', id='memory_event:' + opaque)['id'], card)
+        self.assertEqual(call('open_memory_source', id='memory_event:' + opaque)['id'], card)
         with self.assertRaisesRegex(Exception, '未唯一'):
-            call('openMemorySource', id='memory_event:' + opaque.upper())
+            call('open_memory_source', id='memory_event:' + opaque.upper())
 
         imported = store.create(self.db, '长期资料', '从前写的', '原文', source_id='aru-reference-' + uid)
         with store.connect(self.db, write=True) as db:
@@ -337,11 +331,11 @@ class Materials(unittest.TestCase):
                 CREATE TABLE aru_scope(session, allowed);
             """)
             db.execute('INSERT INTO companion_material_origin VALUES (?,?)', (imported, '迁入的摘要'))
-        doc = call('openMemorySource', id='memory_reference_doc:' + uid)
+        doc = call('open_memory_source', id='memory_reference_doc:' + uid)
         self.assertEqual((doc['id'], doc['summary']), (imported, '迁入的摘要'))
-        call('updateLongTermReference', reference=doc['reference'], content=doc['content'], summary='')
+        call('update_long_term_reference', reference=doc['reference'], content=doc['content'], summary='')
         self.assertEqual(store.read(self.db, imported)['imported_summary'], '迁入的摘要')
-        self.assertEqual(call('openMemorySource', id=imported)['summary'], '')
+        self.assertEqual(call('open_memory_source', id=imported)['summary'], '')
 
     def test_search_hits_have_one_open_action_and_expand_current_evidence(self):
         from serein.core.store import Store, encode
@@ -390,29 +384,29 @@ class Materials(unittest.TestCase):
             self.assertEqual([h['id'] for h in hits if 'opened' in h], ['event:one'])
             for hit in hits:
                 action = hit['open']
-                self.assertEqual(action, {'name':'openMemorySource', 'arguments':{'id':hit['id']}})
+                self.assertEqual(action, {'name':'open_memory_source', 'arguments':{'id':hit['id']}})
                 doc = call(action['name'], **action['arguments'])
                 self.assertIn(hit['passage'], doc['content'])
                 if 'opened' in hit:
                     self.assertEqual(doc, hit['opened'])
                     self.assertEqual([(x['id'], x['speaker'], x['content']) for x in doc['evidence']],
                                      [('raw:1', '主人', '花园种什么？'), ('raw:2', '顾守', '花园种薄荷。')])
-            self.assertEqual(call('openMemorySource', id='aru:window:1'), call('openMemorySource', id='raw:1'))
-            self.assertEqual(call('openMemorySource', id='scene:two')['evidence'], [])
+            self.assertEqual(call('open_memory_source', id='aru:window:1'), call('open_memory_source', id='raw:1'))
+            self.assertEqual(call('open_memory_source', id='scene:two')['evidence'], [])
             with store.connect(path, write=True) as db:
                 db.execute("UPDATE aru_original SET text='改过的原话' WHERE mid='1'")
             for ident in ('event:one', 'raw:1'):
                 with self.assertRaisesRegex(Exception, '重新搜索'):
-                    call('openMemorySource', id=ident)
+                    call('open_memory_source', id=ident)
             self.assertNotIn('event:one', {h['id'] for h in call('search_library', query='花园')['items']})
             with store.connect(path, write=True) as db:
                 db.execute('UPDATE aru_scope SET allowed=0')
             with self.assertRaisesRegex(Exception, '重新搜索'):
-                call('openMemorySource', id='raw:2')
+                call('open_memory_source', id='raw:2')
             with Store(path) as native:
                 native.set_lifecycle('two', 'archived')
             with self.assertRaisesRegex(Exception, '重新搜索'):
-                call('openMemorySource', id='scene:two')
+                call('open_memory_source', id='scene:two')
 
         with patch.object(search, 'models', return_value=('test', Embed(), lambda q, docs: {
                 d['ref']: .1 for d in docs})):
@@ -446,8 +440,7 @@ class Materials(unittest.TestCase):
             self.assertEqual([x['id'] for x in after['items']],[ref])
             recalled = search.recall(self.settings, q)
             self.assertEqual(recalled['titles'], 2)
-            self.assertIn('直接调用 serein_openMemorySource', recalled['context'])
-            self.assertIn('listMCPTools(server="serein")', recalled['context'])
+            self.assertIn('open_memory_source', recalled['context'])
             labels = [line for line in recalled['context'].splitlines() if 'Serein ' in line and line.startswith('[')]
             self.assertEqual(labels, ['[Serein 资料目录]', '[/Serein 资料目录]', '[Serein 命中资料]', '[/Serein 命中资料]'])
 
@@ -536,10 +529,10 @@ def test_private_records_and_their_evidence_are_scoped_before_search_and_on_dire
     for ident in (*identifiers, card+'@1', 'raw:1', 'aru:s:m'):
         assert client.post('shared/open', json={'id':ident}).status_code == 404
         with pytest.raises(Exception):
-            tool('openMemorySource', id=ident)
+            tool('open_memory_source', id=ident)
     with patch.object(api, 'owner_request', return_value=True):
-        assert tool('openMemorySource', id='event:owner-event')['evidence'][0]['content'] == '海边的私密原文'
-        assert tool('openMemorySource', id=card+'@1')['content'] == '海边的私密新版本'
+        assert tool('open_memory_source', id='event:owner-event')['evidence'][0]['content'] == '海边的私密原文'
+        assert tool('open_memory_source', id=card+'@1')['content'] == '海边的私密新版本'
     assert client.post('shared/open', json={'id':card,'ownerDirect':True}).status_code == 422
 
     class Embed:

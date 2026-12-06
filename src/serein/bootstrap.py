@@ -1,6 +1,6 @@
 """Initialize only the explicitly configured database and disposable index."""
-import os
 
+from serein_library import library_enabled
 from .core.store import Store
 from .compat.events import Events
 from .compat.diaries import Diaries
@@ -17,7 +17,7 @@ def initialize(settings):
     Diaries(settings.database, initialize=True)
     initialize_scene_ids(settings.database)
     raw_archive(settings)
-    if settings.writable and os.environ.get("SEREIN_COMPANION_LIBRARY") == "1":
+    if library_enabled(settings):
         from serein_library.store import setup
         setup(settings.database)
     if settings.index and not settings.index.exists():

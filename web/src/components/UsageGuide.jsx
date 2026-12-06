@@ -155,6 +155,7 @@ export function UsageGuide({ onOpenSettingsTab, initialPage }) {
       <h4>MCP · Streamable HTTP</h4>
       <p><strong>服务器 URL</strong> 填 <code>https://你的域名/serein/mcp</code>，<strong>传输类型</strong> 选 <code>Streamable HTTP</code>。支持 OAuth 的客户端把身份验证选为 <strong>OAuth</strong>；浏览器打开 Serein 授权页后，手动输入 Gateway Key 并确认。OAuth 要求 HTTPS 域名，同机 <code>localhost</code> 例外；不要把 Key 写进 URL。</p>
       <p>不支持 OAuth、但可添加请求头的客户端仍可使用静态方式：名称 <code>Authorization</code>，值 <code>Bearer &lt;Gateway Key&gt;</code>；专门的 Bearer Token 输入框只填完整 Key。<code>http://公网IP:网关端口/serein/mcp</code> 也只能使用静态方式。</p>
+      <p>可写实例的资料库提供六个 MCP 工具。用 <code>list_materials</code> 列资料目录，<code>search_library</code> 搜记忆和原话，<code>open_memory_source</code> 按 ID 读全文。用 <code>write_information_card</code> 新建或更新信息卡，<code>write_long_term_reference</code> 新建长期资料，<code>update_long_term_reference</code> 更新长期资料。实际可用项取决于工具白名单和本次连接的隐私权限。</p>
       <p>旧地址 <code>http://公网IP:网关端口/mcp</code> 仍兼容。到<SettingsLink tab="features" onOpen={onOpenSettingsTab}>功能设置</SettingsLink>开启可选工具并保存后，刷新客户端工具列表。</p>
       <p>仅当客户端和 Serein 服务在同一台机器上时，才把“公网IP”换成 <code>127.0.0.1</code>。同一局域网内的其他设备可填安装主机的局域网 IP；手机连接电脑时不能填 <code>127.0.0.1</code>，那会指向手机自身。</p>
       <h4>Gateway Key 在哪里</h4>

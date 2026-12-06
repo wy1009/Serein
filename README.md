@@ -31,7 +31,7 @@ python -m pip install -c constraints-runtime.txt '.[http,embedding,mcp,backgroun
 (cd web && npm ci && npm run build)
 ```
 
-Aru 的独立服务沿用 `python -m serein.launch --config <配置文件> http --live --host 127.0.0.1 --port <端口>`。通过 `SEREIN_HTTP_TOKEN_FILE` 提供服务凭据，设置 `SEREIN_COMPANION_LIBRARY=1` 启用资料库 HTTP/MCP 扩展。Web 管理端沿用 `SEREIN_WEB_AUTH_FILE` 指定的凭据格式，支持标准 Serein 登录和已有 Aru 备份登录。北极星的 [记忆服务入口](https://github.com/wy1009/polaris-local-first/blob/2.0/server/selfhost/ops/serve_memory.py) 从 Python 环境导入同一套模块，并使用自己的数据库。安装本分支后，应移除 Python 搜索路径里优先级更高的旧版 `serein_library`，避免旧文件遮蔽新代码。
+Aru 的独立服务沿用 `python -m serein.launch --config <配置文件> http --live --host 127.0.0.1 --port <端口>`。通过 `SEREIN_HTTP_TOKEN_FILE` 提供服务凭据，可写实例的标准 MCP 默认提供资料库工具。设置 `SEREIN_COMPANION_LIBRARY=1` 可同时开启资料管理 HTTP API，设为 `0` 可关闭资料库工具和管理 API。Web 管理端沿用 `SEREIN_WEB_AUTH_FILE` 指定的凭据格式，支持标准 Serein 登录和已有 Aru 备份登录。北极星的 [记忆服务入口](https://github.com/wy1009/polaris-local-first/blob/2.0/server/selfhost/ops/serve_memory.py) 从 Python 环境导入同一套模块，并使用自己的数据库。安装本分支后，应移除 Python 搜索路径里优先级更高的旧版 `serein_library`，避免旧文件遮蔽新代码。
 
 上游 Serein 与移入的扩展分别保留原许可证，见 [来源说明](NOTICE-companion)。
 
@@ -345,12 +345,16 @@ OAuth 按规范只在 HTTPS 域名（或本机 localhost）上授权；直接使
 | 读取全文与证据 | `read_memory` | 基础读取；按 ID 读记忆、叙事卷、日记或上传材料等，默认列出绑定原文编号，`with_evidence=true` 才展开原文 |
 | 查找叙事卷 | `find_arc` | 基础读取；按标题或关键词找卷，返回标题与 ID |
 | 读取卷内材料 | `read_arc_materials` | 基础读取；含上传材料，支持目录编号选择与分页 |
+| 查找资料与原话 | `list_materials`、`search_library`、`open_memory_source` | 可写实例的资料库 MCP。列出信息卡与长期资料，按词搜索记忆，或按返回的 ID 打开全文与可见证据 |
+| 写入资料 | `write_information_card`、`write_long_term_reference`、`update_long_term_reference` | 新建或更新信息卡、新建长期资料、更新长期资料。更新前用 `open_memory_source` 读取最新的 `cardId` 或 `reference` |
 | 保存与管理记忆 | `write_scene`、`edit_scene`、`set_scene_status`、`set_memory_state`、`annotate` | 可写实例；分别新建 Scene、局部修改 Scene、管理状态与自动浮现资格；收藏修改另需开启收藏工具。自动 Event 正文由摘要流水线维护 |
 | 记忆候选 | `propose_memory`、`list_candidates`、`review_memory` | 可写实例且开启「记忆候选工具」（默认关闭）；提出、接受 Scene 候选，未接受的候选不作为正式记忆召回；历史 Event / Narrative 候选可查看或忽略，不在此接受 |
 | 日记与暗房 | `read_diary`、`write_diary`、`revise_diary`、`comment_diary`、`delete_diary` | 可写实例；写条目、评论和软删除，保留作者与暗房解锁约束 |
 | 自动摘要 Agent | `pipeline_next`、`pipeline_submit`、`pipeline_rebuild` | 可写实例且开启「自动摘要 Agent 工具」（默认关闭）；领取冻结任务、提交结果或修复计划，与自动摘要启停独立；`mcp_tools` 白名单继续生效，具体执行方式见 [扩展说明](docs/extensions.md) |
 
 `write_scene` 按自用版方式调用，只必填 `content` 和 `cues`（1–8 条，每条最多 80 字符）；`title`、`date`、`domain` 可选，默认不绑定证据。ID 和内部操作编号自动生成。`edit_scene` 传 `scene_id`、读回的 `expected_updated_at` 和要改的 title/content/cues。日记恢复独立的 `read_diary`、`write_diary`、`revise_diary`、`comment_diary`、`delete_diary`，批注使用 `annotate`。新工具不需要模型管理 operation_id 或数字版本号；响应丢失时先读回确认，避免重复新建。完整 rc65 旧参数仍保留内部兼容。升级后刷新工具列表。叙事卷和 Event 各自的写入边界不变。
+
+资料库工具沿用本实例的可见范围与 `[mcp].tools` 白名单。旧配置中的四个驼峰方法名会迁移为对应的下划线名。
 
 ### 可选开启的工具
 

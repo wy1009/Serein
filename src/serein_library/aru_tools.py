@@ -42,7 +42,7 @@ def edit_target(handle, expected_kind):
     match = HANDLE.fullmatch(handle)
     if not match or match[2] != expected_kind:
         field = 'cardId' if expected_kind == 'card' else 'reference'
-        raise ValueError(f'请先用 Serein 的 openMemorySource(id) 读全文，然后原样传回 {field}')
+        raise ValueError(f'请先用 Serein 的 open_memory_source(id) 读全文，然后原样传回 {field}')
     return match[1], int(match[3])
 
 
@@ -137,12 +137,12 @@ def register_aru_tools(server, settings, owner_request):
     from mcp.types import ToolAnnotations
     path = settings.database
 
-    def openMemorySource(id: str, page: Annotated[int, Field(ge=1)] | None = None,
+    def open_memory_source(id: str, page: Annotated[int, Field(ge=1)] | None = None,
                          query: str | None = None) -> dict[str, Any]:
         """打开任一 search_library 结果或资料目录项。直接传返回的 id 即可。事件或场景同时返回正文和当前绑定的备份原话 evidence；聊天原文带说话人和日期。信息卡和长期资料读全文后可沿用 cardId 或 reference 更新。page 从 1 开始；query 按原文字面定位页码。"""
         return open_source(path, id, page=page, query=query, shared=not owner_request())
 
-    def writeInformationCard(subject: str, content: str, cardId: str | None = None) -> dict[str, Any]:
+    def write_information_card(subject: str, content: str, cardId: str | None = None) -> dict[str, Any]:
         """在 Serein 保存信息卡。新建传 subject（主题）和 content（完整正文）。补写旧卡先读全文，将原有内容和改动合在 content 里，并原样带回 cardId。"""
         if cardId is None:
             identifier = store.create(path, '信息卡', subject, content)
@@ -151,21 +151,21 @@ def register_aru_tools(server, settings, owner_request):
         saved = store.update(path, identifier, revision, title=subject, content=content)
         return {'id': saved['id']}
 
-    def writeLongTermReference(title: str, content: str, summary: str | None = None) -> dict[str, Any]:
-        """在 Serein 新建长期资料，传标题、完整正文，可附摘要。更新已有资料请先 openMemorySource，再用 updateLongTermReference。"""
+    def write_long_term_reference(title: str, content: str, summary: str | None = None) -> dict[str, Any]:
+        """在 Serein 新建长期资料，传标题、完整正文，可附摘要。更新已有资料请先 open_memory_source，再用 update_long_term_reference。"""
         identifier = store.create(path, '长期资料', title, content, summary=summary)
         return {'id': identifier}
 
-    def updateLongTermReference(reference: str, content: str, title: str | None = None,
+    def update_long_term_reference(reference: str, content: str, title: str | None = None,
                                 summary: str | None = None) -> dict[str, Any]:
         """更新 Serein 长期资料。先读全文，原样带回 reference 和改好的完整正文 content。按需传新标题或摘要；省略就保留原值。"""
         identifier, revision = edit_target(reference, 'ref')
         saved = store.update(path, identifier, revision, content=content, title=title, summary=summary)
         return {'id': saved['id']}
 
-    for fn in (openMemorySource, writeInformationCard, writeLongTermReference, updateLongTermReference):
+    for fn in (open_memory_source, write_information_card, write_long_term_reference, update_long_term_reference):
         server.add_tool(fn, annotations=ToolAnnotations(
-            readOnlyHint=fn is openMemorySource, destructiveHint=False, idempotentHint=True, openWorldHint=False,
+            readOnlyHint=fn is open_memory_source, destructiveHint=False, idempotentHint=True, openWorldHint=False,
         ))
         # Misspelling cardId on an edit must never turn it into a new-card request.
         tool = server._tool_manager.get_tool(fn.__name__)

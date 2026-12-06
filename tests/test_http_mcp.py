@@ -401,15 +401,65 @@ def test_cached_mcp_event_readers_require_owner_direct_attestation(tmp_path, mon
         def call(tool, args, **headers):
             return client.post('/serein/mcp', headers=headers, json={'jsonrpc':'2.0','id':1,
                 'method':'tools/call', 'params':{'name':tool,'arguments':args}}).json()
-        for name, args in [('openMemorySource', {'id':'event:sample'}), ('read_memory', {'identifier':'event:sample'})]:
+        for name, args in [('open_memory_source', {'id':'event:sample'}), ('read_memory', {'identifier':'event:sample'})]:
             result = call(name, args)
             assert 'Synthetic private body' not in str(result)
             assert result.get('error') or result['result']['isError']
         owner = {'X-Serein-Audience':'owner-direct'}
-        result = call('openMemorySource', {'id':'event:sample'}, **owner)['result']
+        result = call('open_memory_source', {'id':'event:sample'}, **owner)['result']
         assert not result['isError'] and 'Synthetic private body' in str(result)
         monkeypatch.setattr('serein.api.oauth.OAuthStore.valid_access_token',
                             lambda self, token, resource: token == 'fixture-oauth')
-        ordinary = call('openMemorySource', {'id':'event:sample'}, Authorization='Bearer fixture-oauth', **owner)
+        ordinary = call('open_memory_source', {'id':'event:sample'}, Authorization='Bearer fixture-oauth', **owner)
         assert 'Synthetic private body' not in str(ordinary)
         assert ordinary.get('error') or ordinary['result']['isError']
+
+@pytest.mark.parametrize('profile', ['default', 'explicit', 'disabled'])
+def test_library_catalog_on_standard_http_entry(tmp_path, monkeypatch, profile):
+    from serein.config import load_settings
+    config = tmp_path / 'serein.toml'
+    old = ['read_material', 'create_material', 'update_material', 'openMemorySource',
+           'writeInformationCard', 'writeLongTermReference', 'updateLongTermReference']
+    tools = ['list_materials', 'search_library', 'open_memory_source', 'write_information_card',
+             'write_long_term_reference', 'update_long_term_reference']
+    selection = '\n[mcp]\ntools=["read_material","openMemorySource","writeInformationCard"]' if profile in ('explicit', 'disabled') else ''
+    config.write_text('[storage]\ndatabase="catalog.db"\n[runtime]\nwritable=true' + selection)
+    if profile == 'disabled':
+        with Store(tmp_path / 'catalog.db'):
+            pass
+        monkeypatch.setenv('SEREIN_COMPANION_LIBRARY', '0')
+    else:
+        monkeypatch.delenv('SEREIN_COMPANION_LIBRARY', raising=False)
+
+    @asynccontextmanager
+    async def lifecycle(app):
+        yield
+    monkeypatch.setattr('serein.lifecycle.lifespan', lifecycle)
+    headers = {'Authorization':'Bearer fixture', 'Accept':'application/json, text/event-stream'}
+    with TestClient(create_app(load_settings(config), token='fixture', live=True), headers=headers) as client:
+        def rpc(method, params):
+            response = client.post('/serein/mcp', json=dict(jsonrpc='2.0', id=1, method=method, params=params))
+            response.raise_for_status()
+            return response.json()['result']
+        names = {t['name'] for t in rpc('tools/list', {})['tools']}
+        expected = set(tools) if profile == 'default' else set(tools[2:4]) if profile == 'explicit' else set()
+        assert names.intersection(tools) == expected
+        assert names.isdisjoint(old)
+        for name in old:
+            result = rpc('tools/call', dict(name=name, arguments={}))
+            assert result['isError'] and 'Unknown tool' in result['content'][0]['text']
+        if profile != 'disabled':
+            def call(name, **arguments):
+                result = rpc('tools/call', dict(name=name, arguments=arguments))
+                assert not result['isError'], result
+                return result['structuredContent']
+            card = call('write_information_card', subject='花园', content='三盆薄荷')
+            assert call('open_memory_source', id=card['id'])['content'] == '三盆薄荷'
+            if profile == 'default':
+                assert call('list_materials')['items'][0]['id'] == card['id']
+                hits = call('search_library', query='薄荷', kind='信息卡')['items']
+                assert hits[0]['open'] == {'name':'open_memory_source','arguments':{'id':card['id']}}
+                ref = call('write_long_term_reference', title='植物', content='两盆')
+                handle = call('open_memory_source', id=ref['id'])['reference']
+                call('update_long_term_reference', reference=handle, content='三盆')
+                assert call('open_memory_source', id=ref['id'])['content'] == '三盆'

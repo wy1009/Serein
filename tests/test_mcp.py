@@ -62,6 +62,12 @@ def test_stdio_mcp_write_read_recall_and_retry(tmp_path):
                 listing = await session.list_tools()
                 names = {tool.name for tool in listing.tools}
                 assert {"read_memory", "recall_memory", "write_scene", "edit_scene", "write_diary", "propose_memory"} <= names
+                assert {'list_materials', 'search_library', 'open_memory_source', 'write_information_card',
+                        'write_long_term_reference', 'update_long_term_reference'} <= names
+                card = await session.call_tool('write_information_card', {'subject':'交通', 'content':'乘坐轻轨'})
+                assert not card.isError
+                opened = await session.call_tool('open_memory_source', {'id':card.structuredContent['id']})
+                assert opened.structuredContent['content'] == '乘坐轻轨'
                 for name in ('read_memory', 'recall_memory', 'find_arc', 'read_arc_materials', 'read_diary'):
                     assert next(tool for tool in listing.tools if tool.name == name).outputSchema is None
                 assert 'update_evidence' not in names
