@@ -51,21 +51,38 @@ def hidden_ids(db):
         hidden.update(r[0] for r in db.execute("""SELECT 'raw:'||r.id FROM companion_material_source m
             JOIN raw_events r ON r.id=m.raw_id AND r.event_hash=m.event_hash
             WHERE m.id IN (SELECT id FROM companion_private)"""))
-    protected = json.dumps(sorted(hidden))
     if exists(db, 'raw_events') and exists(db, 'evidence_bindings'):
+        # Filter each table against the same set of source coordinates. Joining
+        # on json_extract on both sides makes SQLite rescan every binding per key.
+        protected_events = [i[6:] for i in hidden if i.startswith('event:')]
         hidden.update(r[0] for r in db.execute("""WITH private_keys AS (
             SELECT s.source_key FROM evidence_bindings b JOIN sources s ON s.id=b.source_id
-            WHERE 'event:'||b.document_id IN (SELECT value FROM json_each(?))
+            WHERE b.document_id IN (SELECT value FROM json_each(?))
             UNION SELECT json_array(r.source,r.session_id,r.source_event_id) FROM companion_material_source m
             JOIN raw_events r ON r.id=m.raw_id AND r.event_hash=m.event_hash WHERE m.id IN (SELECT id FROM companion_private)
         ), coords AS (SELECT json_extract(source_key,'$[0]') src,json_extract(source_key,'$[1]') session,
             json_extract(source_key,'$[2]') mid FROM private_keys WHERE json_valid(source_key))
-        SELECT 'raw:'||r.id FROM raw_events r JOIN coords c ON (r.source,r.session_id,r.source_event_id)=(c.src,c.session,c.mid)
+        SELECT 'raw:'||r.id FROM raw_events r WHERE (r.source,r.session_id,r.source_event_id) IN (SELECT * FROM coords)
         UNION SELECT d.kind||':'||d.id FROM documents d JOIN evidence_bindings b ON b.document_id=d.id AND b.active=1
-            JOIN sources s ON b.source_id=s.id JOIN coords c ON json_valid(s.source_key) AND
-            (json_extract(s.source_key,'$[0]'),json_extract(s.source_key,'$[1]'),json_extract(s.source_key,'$[2]'))=(c.src,c.session,c.mid)
-        """, (protected,)))
+            JOIN sources s ON b.source_id=s.id WHERE json_valid(s.source_key) AND
+            (json_extract(s.source_key,'$[0]'),json_extract(s.source_key,'$[1]'),json_extract(s.source_key,'$[2]'))
+            IN (SELECT * FROM coords)
+        """, (json.dumps(protected_events),)))
     return hidden
+
+
+def current_hidden_ids(path):
+    with store.connect(path) as db:
+        db.execute('BEGIN')
+        return hidden_ids(db)
+
+
+def shared_document(doc, hidden):
+    if doc['id'] in hidden or any(r['id'] in hidden for r in doc.get('evidence', [])):
+        return None
+    if 'imported_source_ids' in doc:
+        return {**doc, 'imported_source_ids': [i for i in doc['imported_source_ids'] if i not in hidden]}
+    return doc
 
 
 def excluded_events(path):

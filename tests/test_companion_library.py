@@ -38,6 +38,29 @@ class Materials(unittest.TestCase):
             db.execute("UPDATE aru_scope SET allowed=0")
             self.assertEqual(list(store.original_rows(db, number=1)), [])
 
+    def test_shared_search_checks_all_hits_after_opening_the_last(self):
+        from serein_library import api, privacy
+
+        ids = [store.create(self.db, '信息卡', name, name) for name in ('花园', '海边')]
+        hits = [{'id': ident, 'revision': 1, 'title': name, 'passage': name, 'relevance': .99}
+                for ident, name in zip(ids, ('花园', '海边'))]
+        open_source = api.open_source
+
+        def open_while_editing(path, ident, **kwargs):
+            doc = open_source(path, ident, **kwargs)
+            if ident == ids[-1]:
+                privacy.flag(path, ids[0], True)
+            return doc
+
+        with patch.object(api, 'search', return_value={'items': hits, 'warnings': []}), \
+             patch.object(api, 'open_source', side_effect=open_while_editing), \
+             patch.object(privacy, 'hidden_ids', wraps=privacy.hidden_ids) as exclusions:
+            result = api.search_with_open_actions(self.settings, '花园和海边', '信息卡', 10, shared=True)
+        self.assertEqual(exclusions.call_count, 1)
+        self.assertEqual([item['id'] for item in result['items']], [ids[1]])
+        self.assertEqual(result['items'][0]['opened']['content'], '海边')
+        self.assertNotIn('花园', str(result))
+
     def test_entry_memories_use_live_bodies_and_legacy_import_does_not_undo_edits(self):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient

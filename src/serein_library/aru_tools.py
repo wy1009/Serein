@@ -99,14 +99,10 @@ def open_source(path, identifier, *, page=None, query=None, shared=False):
         doc.pop('imported_summary', None)
         revision = doc.pop('revision')
     if shared:
-        from .privacy import hidden_ids
-        with store.connect(path) as db:
-            db.execute('BEGIN')
-            hidden = hidden_ids(db)
-        if doc['id'] in hidden or any(r['id'] in hidden for r in doc.get('evidence', [])):
+        from .privacy import current_hidden_ids, shared_document
+        doc = shared_document(doc, current_hidden_ids(path))
+        if doc is None:
             raise store.SourceUnavailable('这条来源已撤下或不可读，请重新搜索。')
-        if 'imported_source_ids' in doc:
-            doc['imported_source_ids'] = [i for i in doc['imported_source_ids'] if i not in hidden]
     body = doc['content']
     total = max(1, (len(body) + PAGE_CHARS - 1) // PAGE_CHARS)
     if query:

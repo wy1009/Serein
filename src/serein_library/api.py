@@ -79,12 +79,11 @@ def search_with_open_actions(settings, query, kind, limit, *, shared):
     selected = getattr(settings, 'mcp_tools', None)
     if selected is not None and 'open_memory_source' not in selected:
         return result
-    items = []
+    verified = []
     for hit in result['items']:
-        # Open under the same visibility checks as an explicit read. Drop a hit
-        # if a concurrent backup/edit invalidated its body or bound evidence.
+        # A concurrent edit or backup can invalidate the passage or its evidence.
         try:
-            doc = open_source(settings.database, hit['id'], shared=shared)
+            doc = open_source(settings.database, hit['id'])
         except store.SourceUnavailable:
             continue
         if 'revision' in hit:
@@ -93,6 +92,16 @@ def search_with_open_actions(settings, query, kind, limit, *, shared):
                 continue
         if hit['title'] != doc['title'] or hit['passage'] not in doc['content']:
             continue
+        verified.append((hit, doc))
+    # Take one fresh privacy snapshot after opening all candidates so a flag
+    # changed during the search also applies to the first hit and its evidence.
+    hidden = privacy.current_hidden_ids(settings.database) if shared and verified else None
+    items = []
+    for hit, doc in verified:
+        if hidden is not None:
+            doc = privacy.shared_document(doc, hidden)
+            if doc is None:
+                continue
         hit['open'] = {'name': 'open_memory_source', 'arguments': {'id': hit['id']}}
         if not items and hit['relevance'] is not None and hit['relevance'] >= STRONG_RELEVANCE:
             hit['opened'] = doc
